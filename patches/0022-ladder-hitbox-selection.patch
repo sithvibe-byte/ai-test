@@ -134,12 +134,16 @@ diff --git a/aimbot.cpp b/aimbot.cpp
 diff --git a/aimbot.h b/aimbot.h
 --- a/aimbot.h
 +++ b/aimbot.h
-@@ -69,7 +69,7 @@
+@@ -69,7 +69,11 @@
  	void OnNetUpdate( Player* player );
  	void OnRoundStart( Player* player );
  	void SetupHitboxes( LagRecord* record, bool history );
 -	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points );
 +	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points, int& hitgroup );
++	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points ) {
++		int hitgroup{};
++		return SetupHitboxPoints( record, bones, index, points, hitgroup );
++	}
  	bool GetBestAimPosition( vec3_t& aim, float& damage, int& hitgroup, LagRecord* record );
  
  public:
