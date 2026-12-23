@@ -1,0 +1,81 @@
+diff --git a/checkbox.h b/checkbox.h
+index d5ebfe7..acd9a12 100644
+--- a/checkbox.h
++++ b/checkbox.h
+@@ -13,14 +13,14 @@ public:
+ 		m_show      = true;
+ 	}
+ 
+-	__forceinline void setup( const std::string &label, const std::string &file_id, bool use_label = true, bool default = false ) {
++	__forceinline void setup( const std::string &label, const std::string &file_id, bool use_label = true, bool default_value = false ) {
+ 		m_file_id   = file_id;
+ 		m_use_label = use_label;
+ 
+ 		if( m_use_label )
+ 			m_label = label;
+ 
+-		m_checked = default;
++		m_checked = default_value;
+ 	}
+ 
+ 	__forceinline void set( bool checked ) {
+diff --git a/color.h b/color.h
+index 6892b80..7055a3d 100644
+--- a/color.h
++++ b/color.h
+@@ -16,7 +16,7 @@ private:
+ 
+ public:
+ 	// ctors.
+-	__forceinline Color( ) : m_r{ 0 }, m_g{ 0 }, m_b{ 0 }, m_a{ 0 }, m_rgba{} {}
++	__forceinline Color( ) : m_rgba{} {}
+ 	__forceinline Color( int r, int g, int b, int a = 255 ) : m_r{ ( uint8_t )r }, m_g{ ( uint8_t )g }, m_b{ ( uint8_t )b }, m_a{ ( uint8_t )a } {}
+ 	__forceinline Color( uint32_t rgba ) : m_rgba{ rgba } {}
+ 
+diff --git a/gameevents.h b/gameevents.h
+index 2762e43..5faddaa 100644
+--- a/gameevents.h
++++ b/gameevents.h
+@@ -36,7 +36,7 @@ public:
+ 	template< typename T = CKeyValuesSystem* >
+ 	static __forceinline T KeyValuesSystem( ) {
+ 		static auto KeyValuesFactory = PE::GetExport( PE::GetModule( HASH( "vstdlib.dll" ) ), HASH( "KeyValuesSystem" ) );
+-		return KeyValuesFactory.as< T( *)( ) >( )( );
++		return KeyValuesFactory.template as< T( *)( ) >( )( );
+ 	}
+ };
+ 
+diff --git a/hooks.cpp b/hooks.cpp
+index 89b2b1b..ec477bd 100644
+--- a/hooks.cpp
++++ b/hooks.cpp
+@@ -108,5 +108,5 @@ void Hooks::init( ) {
+ 	m_net_show_fragments.add( ConVar::GETBOOL, util::force_cast( &Hooks::NetShowFragmentsGetBool ) );
+ 
+ 	// set netvar proxies.
+-	g_netvars.SetProxy( HASH( "DT_CSRagdoll" ), HASH( "m_vecForce" ), Force_proxy, m_Force_original );
++	g_netvars.SetProxy( HASH( "DT_CSRagdoll" ), HASH( "m_vecForce" ), reinterpret_cast<void*>( Force_proxy ), m_Force_original );
+ }
+\ No newline at end of file
+diff --git a/xorstr.h b/xorstr.h
+index d6aa3df..65673dd 100644
+--- a/xorstr.h
++++ b/xorstr.h
+@@ -9,7 +9,7 @@
+ #define GET_XOR_KEYUI16 ( ( CONST_HASH( __FILE__ __TIMESTAMP__ ) + __LINE__ ) % UINT16_MAX )
+ #define GET_XOR_KEYUI32 ( ( CONST_HASH( __FILE__ __TIMESTAMP__ ) + __LINE__ ) % UINT32_MAX )
+ 
+-namespace xor{
++namespace xor_str{
+ 	// actual xor implementation.
+ 	template< class t, const size_t len, const t key >
+ 	class Gen {
+@@ -48,7 +48,7 @@ namespace xor{
+ 
+ template< class t, const size_t len >
+ constexpr __forceinline auto XorStr(const t(&s)[len]) {
+-	return xor ::Gen< t, len, GET_XOR_KEYUI8 >(s, std::make_index_sequence< len >()).data();
++	return xor_str::Gen< t, len, GET_XOR_KEYUI8 >(s, std::make_index_sequence< len >()).data();
+ }
+ 
+ #ifdef _DEBUG
