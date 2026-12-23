@@ -1,0 +1,899 @@
+diff --git a/hvh.cpp b/hvh.cpp
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -41,140 +41,31 @@
+ }
+ 
+ void HVH::AutoDirection( ) {
+-	// constants.
+-	constexpr float STEP{ 4.f };
+-	constexpr float RANGE{ 32.f };
+-
+-	// best target.
+-	struct AutoTarget_t { float fov; Player *player; };
+-	AutoTarget_t target{ 180.f + 1.f, nullptr };
+-
+-	// iterate players.
+-	for( int i{ 1 }; i <= g_csgo.m_globals->m_max_clients; ++i ) {
+-		Player *player = g_csgo.m_entlist->GetClientEntity< Player * >( i );
+-
+-		// validate player.
+-		if( !g_aimbot.IsValidTarget( player ) )
+-			continue;
+-
+-		// skip dormant players.
+-		if( player->dormant( ) )
+-			continue;
+-
+-		// get best target based on fov.
+-		float fov = math::GetFOV( g_cl.m_view_angles, g_cl.m_shoot_pos, player->WorldSpaceCenter( ) );
+-
+-		if( fov < target.fov ) {
+-			target.fov = fov;
+-			target.player = player;
+-		}
+-	}
+-
+-	if( !target.player ) {
+-		// we have a timeout.
+-		if( m_auto_last > 0.f && m_auto_time > 0.f && g_csgo.m_globals->m_curtime < ( m_auto_last + m_auto_time ) )
+-			return;
+-
+-		// set angle to backwards.
+-		m_auto = math::NormalizedAngle( m_view - 180.f );
+-		m_auto_dist = -1.f;
+-		return;
+-	}
+-
+-	/*
+-	* data struct
+-	* 68 74 74 70 73 3a 2f 2f 73 74 65 61 6d 63 6f 6d 6d 75 6e 69 74 79 2e 63 6f 6d 2f 69 64 2f 73 69 6d 70 6c 65 72 65 61 6c 69 73 74 69 63 2f
+-	*/
+-
+-	// construct vector of angles to test.
+-	std::vector< AdaptiveAngle > angles{ };
+-	angles.emplace_back( m_view - 180.f );
+-	angles.emplace_back( m_view + 90.f );
+-	angles.emplace_back( m_view - 90.f );
+-
+-	// start the trace at the enemy shoot pos.
+-	vec3_t start = target.player->GetShootPosition( );
+-
+-	// see if we got any valid result.
+-	// if this is false the path was not obstructed with anything.
+-	bool valid{ false };
+-
+-	// iterate vector of angles.
+-	for( auto it = angles.begin( ); it != angles.end( ); ++it ) {
+-
+-		// compute the 'rough' estimation of where our head will be.
+-		vec3_t end{ g_cl.m_shoot_pos.x + std::cos( math::deg_to_rad( it->m_yaw ) ) * RANGE,
+-			g_cl.m_shoot_pos.y + std::sin( math::deg_to_rad( it->m_yaw ) ) * RANGE,
+-			g_cl.m_shoot_pos.z };
+-
+-		// draw a line for debugging purposes.
+-		//g_csgo.m_debug_overlay->AddLineOverlay( start, end, 255, 0, 0, true, 0.1f );
+-
+-		// compute the direction.
+-		vec3_t dir = end - start;
+-		float len = dir.normalize( );
+-
+-		// should never happen.
+-		if( len <= 0.f )
+-			continue;
+-
+-		// step thru the total distance, 4 units per step.
+-		for( float i{ 0.f }; i < len; i += STEP ) {
+-			// get the current step position.
+-			vec3_t point = start + ( dir * i );
+-
+-			// get the contents at this point.
+-			int contents = g_csgo.m_engine_trace->GetPointContents( point, MASK_SHOT_HULL );
+-
+-			// contains nothing that can stop a bullet.
+-			if( !( contents & MASK_SHOT_HULL ) )
+-				continue;
+-
+-			float mult = 1.f;
+-
+-			// over 50% of the total length, prioritize this shit.
+-			if( i > ( len * 0.5f ) )
+-				mult = 1.25f;
+-
+-			// over 90% of the total length, prioritize this shit.
+-			if( i > ( len * 0.75f ) )
+-				mult = 1.25f;
+-
+-			// over 90% of the total length, prioritize this shit.
+-			if( i > ( len * 0.9f ) )
+-				mult = 2.f;
+-
+-			// append 'penetrated distance'.
+-			it->m_dist += ( STEP * mult );
+-
+-			// mark that we found anything.
+-			valid = true;
+-		}
+-	}
+-
+-	if( !valid ) {
+-		// set angle to backwards.
+-		m_auto = math::NormalizedAngle( m_view - 180.f );
+-		m_auto_dist = -1.f;
+-		return;
+-	}
+-
+-	// put the most distance at the front of the container.
+-	std::sort( angles.begin( ), angles.end( ),
+-		[ ] ( const AdaptiveAngle &a, const AdaptiveAngle &b ) {
+-		return a.m_dist > b.m_dist;
+-	} );
+-
+-	// the best angle should be at the front now.
+-	AdaptiveAngle *best = &angles.front( );
+-
+-	// check if we are not doing a useless change.
+-	if( best->m_dist != m_auto_dist ) {
+-		// set yaw to the best result.
+-		m_auto = math::NormalizedAngle( best->m_yaw );
+-		m_auto_dist = best->m_dist;
+-		m_auto_last = g_csgo.m_globals->m_curtime;
+-	}
++    // Directional cover sampling from the supplied source, using the 2018 trace API.
++    const vec3_t eye = g_cl.m_local->m_vecOrigin( ) + g_cl.m_local->m_vecViewOffset( );
++    CTraceFilterSimple filter{ g_cl.m_local };
++    int left{}, right{};
++    for ( int i{}; i < 20; ++i ) {
++        const float angle = static_cast< float >( i ) * ( math::pi / 10.f );
++        const vec3_t end{ eye.x + 38.f * std::cos( angle ), eye.y + 38.f * std::sin( angle ), eye.z };
++        CGameTrace trace{};
++        g_csgo.m_engine_trace->TraceRay( Ray( eye, end ), 0x4600400B, &filter, &trace );
++        if ( trace.m_fraction == 1.f ) continue;
++        const float diff = math::NormalizedAngle( math::rad_to_deg( angle ) - g_cl.m_view_angles.y );
++        if ( std::fabs( diff ) <= 120.f ) {
++            if ( diff > 0.f ) ++right;
++            else ++left;
++        }
++    }
++    m_negus_facing_left = m_negus_facing_right = m_negus_facing_back = false;
++    if ( std::abs( left - right ) > 1 ) {
++        m_negus_facing_left = left < right;
++        m_negus_facing_right = !m_negus_facing_left;
++        m_auto = math::NormalizedAngle( m_view + ( m_negus_facing_left ? 90.f : -90.f ) );
++    } else {
++        m_negus_facing_back = true;
++        m_auto = math::NormalizedAngle( m_view + 180.f );
++    }
+ }
+ 
+ void HVH::UpdateManual( ) {
+@@ -261,6 +152,16 @@
+ }
+ 
+ void HVH::GetAntiAimDirection( ) {
++    if ( m_negus_player != g_cl.m_local || m_negus_spawn != g_cl.m_local->m_flSpawnTime( ) ) {
++        m_negus_player = g_cl.m_local;
++        m_negus_spawn = g_cl.m_local->m_flSpawnTime( );
++        m_negus_last_valid = false;
++    }
++    if ( ( g_cl.m_flags & FL_ONGROUND ) && g_cl.m_speed > .1f ) {
++        m_negus_last_move = g_cl.m_cmd->m_view_angles.y;
++        m_negus_last_valid = true;
++    }
++    m_negus_facing_left = m_negus_facing_right = m_negus_facing_back = false;
+ 	if( g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none ) {
+ 		m_direction = math::NormalizedAngle( g_cl.m_view_angles.y + movement_options::direction_offset( m_manual.active ) );
+ 		return;
+@@ -371,6 +272,15 @@
+ 	default:
+ 		break;
+ 	}
++
++    // The supplied anti-aim optionally avoids reusing its last moving direction.
++    if ( g_menu.main.antiaim.avoid_lastmove.get( ) && m_negus_last_valid &&
++         ( g_cl.m_flags & FL_ONGROUND ) && g_cl.m_speed < .1f ) {
++        const float delta = std::fabs( math::NormalizedAngle( m_negus_last_move - g_cl.m_cmd->m_view_angles.y ) );
++        const float amount = g_menu.main.antiaim.min_amount.get( );
++        if ( delta < 35.f && ( m_negus_facing_left || m_negus_facing_right ) ) m_direction += amount;
++        if ( m_negus_facing_back ) m_direction += amount;
++    }
+ 
+ 	// normalize the direction.
+ 	math::NormalizeAngle( m_direction );
+@@ -550,7 +460,7 @@
+ 		// set the yaw to the direction before applying any other operations.
+ 		g_cl.m_cmd->m_view_angles.y = m_direction;
+ 
+-		bool stand = g_menu.main.antiaim.body_fake_stand.get( ) > 0 && m_mode == AntiAimMode::STAND;
++		bool stand = ( g_menu.main.antiaim.body_fake_stand.get( ) > 0 || g_menu.main.antiaim.flick_twice.get( ) ) && m_mode == AntiAimMode::STAND;
+ 		bool air = g_menu.main.antiaim.body_fake_air.get( ) > 0 && m_mode == AntiAimMode::AIR;
+ 
+         float timed_yaw{};
+@@ -560,9 +470,10 @@
+ 
+ 		// one tick before the update.
+ 		if( stand && !g_cl.m_lag && g_csgo.m_globals->m_curtime >= ( g_cl.m_body_pred - g_cl.m_anim_frame ) && g_csgo.m_globals->m_curtime < g_cl.m_body_pred ) {
+-			// z mode.
+-			if( g_menu.main.antiaim.body_fake_stand.get( ) == 4 )
+-				g_cl.m_cmd->m_view_angles.y -= 90.f;
++            if ( g_menu.main.antiaim.flick_twice.get( ) )
++                g_cl.m_cmd->m_view_angles.y -= 36.f;
++            else if ( g_menu.main.antiaim.body_fake_stand.get( ) == 4 )
++                g_cl.m_cmd->m_view_angles.y -= 90.f;
+ 		}
+ 
+ 		// check if we will have a lby fake this tick.
+@@ -570,7 +481,9 @@
+             g_cl.m_cmd->m_view_angles.y = timed_yaw;
+ 		else if( !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred && ( stand || air ) ) {
+ 			// there will be an lbyt update on this tick.
+-			if( stand ) {
++            if ( stand ) {
++                if ( g_menu.main.antiaim.flick_twice.get( ) )
++                    g_cl.m_cmd->m_view_angles.y += 36.f;
+ 				switch( g_menu.main.antiaim.body_fake_stand.get( ) ) {
+ 
+ 					// left.
+@@ -1062,10 +975,13 @@
+ 
+ 	// On standing real commands, select an edge of the predicted foot-yaw range.
+ 	const bool real_standing = g_menu.main.antiaim.fake_yaw.get( ) && ( !*g_cl.m_packet || !*g_cl.m_final_packet );
+-	const bool lby_update = !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred &&
+-		g_menu.main.antiaim.body_fake_stand.get( ) > 0;
++    const bool flick = g_menu.main.antiaim.flick_twice.get( );
++    const bool lby_update = !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred &&
++        ( g_menu.main.antiaim.body_fake_stand.get( ) > 0 || flick );
++    const bool flick_pre = flick && !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred - g_cl.m_anim_frame &&
++        g_csgo.m_globals->m_curtime < g_cl.m_body_pred;
+ 	if( g_menu.main.twist.standing_twist.get( ) && m_mode == AntiAimMode::STAND && m_yaw > 0 &&
+-		real_standing && !manual_direction && !lby_update && !g_cl.m_lag ) {
++		real_standing && !manual_direction && !lby_update && !flick_pre && !g_cl.m_lag ) {
+ 		const int command = g_cl.m_cmd->m_command_number;
+ 		const float spawn = g_cl.m_local->m_flSpawnTime( );
+ 		float yaw{};
+diff --git a/hvh.h b/hvh.h
+--- a/hvh.h
++++ b/hvh.h
+@@ -51,6 +51,10 @@
+ 	float  m_auto_dist;
+ 	float  m_auto_last;
+ 	float  m_view;
++    bool m_negus_facing_left{}, m_negus_facing_right{}, m_negus_facing_back{};
++    Player* m_negus_player{};
++    float m_negus_spawn{}, m_negus_last_move{};
++    bool m_negus_last_valid{};
+ 
+ 	twist_math::tracker m_twist{};
+ 	twist_math::tracker m_gk_twist{};
+diff --git a/lagrecord.h b/lagrecord.h
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -214,26 +214,17 @@
+ 
+ 	// function: checks if LagRecord obj is hittable if we were to fire at it now.
+ 	bool valid( ) {
+-		// use prediction curtime for this.
+-		float curtime = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
+-
+-		// correct is the amount of time we have to correct game time,
+-		float correct = g_cl.m_lerp + g_cl.m_latency;
+-
+-		// stupid fake latency goes into the incoming latency.
+-		float in = g_csgo.m_net->GetLatency( INetChannel::FLOW_INCOMING );
+-		correct += in;
+-
+-		// check bounds [ 0, sv_maxunlag ]
+-		math::clamp( correct, 0.f, g_csgo.sv_maxunlag->GetFloat( ) );
+-
+-		// calculate difference between tick sent by player and our latency based tick.
+-		// ensure this record isn't too old.
+-		if( std::fabs( correct - ( curtime - m_sim_time ) ) > 0.2f ) 
+-			return false;
+-
+-		return true;
+-	}
++        if ( !g_cl.m_local || !g_csgo.m_net || !g_csgo.sv_maxunlag || !g_csgo.m_globals ) return false;
++        const float outgoing = g_csgo.m_net->GetLatency( INetChannel::FLOW_OUTGOING );
++        const float incoming = g_csgo.m_net->GetLatency( INetChannel::FLOW_INCOMING );
++        const float max_unlag = g_csgo.sv_maxunlag->GetFloat( );
++        const float curtime = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
++        if ( !feature_helpers::is_finite( outgoing ) || !feature_helpers::is_finite( incoming ) ||
++             !feature_helpers::is_finite( max_unlag ) || !feature_helpers::is_finite( g_cl.m_lerp ) ||
++             !feature_helpers::is_finite( curtime ) || !feature_helpers::is_finite( m_sim_time ) || max_unlag < 0.f ) return false;
++        const float correct = std::clamp( std::clamp( outgoing, 0.f, 1.f ) + incoming + g_cl.m_lerp, 0.f, max_unlag );
++        return std::fabs( correct - ( curtime - m_sim_time ) ) <= 0.2f;
++    }
+ };
+ 
+ class LagRecordMove {
+diff --git a/menu.h b/menu.h
+--- a/menu.h
++++ b/menu.h
+@@ -160,6 +160,9 @@
+ 	Slider   dir_time_stand;
+ 	Slider   dir_custom_stand;
+ 	Checkbox dir_lock;
++	Checkbox avoid_lastmove;
++	Slider min_amount;
++	Checkbox flick_twice;
+ 	Dropdown base_angle_stand;
+ 	Dropdown body_fake_stand;
+ 
+@@ -265,6 +268,16 @@
+ 		dir_lock.AddShowCallback( callbacks::IsAntiAimModeStand );
+ 		dir_lock.AddShowCallback( callbacks::HasStandYaw );
+ 		RegisterElement( &dir_lock );
++
++        avoid_lastmove.setup( XOR( "avoid last move" ), XOR( "avoid_lastmove" ) );
++        avoid_lastmove.AddShowCallback( callbacks::IsAntiAimModeStand );
++        RegisterElement( &avoid_lastmove );
++        min_amount.setup( XOR( "avoid amount" ), XOR( "min_amount" ), 36.f, 60.f, false, 0, 36.f, 1.f );
++        min_amount.AddShowCallback( callbacks::IsAntiAimModeStand );
++        RegisterElement( &min_amount );
++        flick_twice.setup( XOR( "flick twice" ), XOR( "flick_twice" ) );
++        flick_twice.AddShowCallback( callbacks::IsAntiAimModeStand );
++        RegisterElement( &flick_twice );
+ 
+ 		body_fake_stand.setup( XOR( "fake body" ), XOR( "body_fake_stnd" ), { XOR( "off" ), XOR( "left" ), XOR( "right" ), XOR( "opposite" ), XOR( "z" ), XOR( "jitter" ), XOR( "custom" ), XOR( "gk timed" ) } );
+ 		body_fake_stand.AddShowCallback( callbacks::IsAntiAimModeStand );
+@@ -442,6 +455,7 @@
+ 
+ 	// col2.
+ 	MultiDropdown skeleton;
++    Checkbox      history_skeleton;
+ 	Colorpicker   skeleton_enemy;
+ 	Colorpicker   skeleton_friendly;
+ 
+@@ -449,6 +463,9 @@
+ 	Colorpicker   glow_enemy;
+ 	Colorpicker   glow_friendly;
+ 	Slider        glow_blend;
++    Checkbox      projectile_glow;
++    Colorpicker   projectile_glow_color;
++    Slider        projectile_glow_blend;
+ 	MultiDropdown chams_enemy;
+ 	Colorpicker   chams_enemy_vis;
+ 	Colorpicker   chams_enemy_invis;
+@@ -478,6 +495,9 @@
+ 		skeleton_friendly.setup( XOR( "color" ), XOR( "skeleton_friendly" ), { 255, 255, 255 } );
+ 		skeleton_friendly.AddShowCallback( callbacks::EspColor1 );
+ 		RegisterElement( &skeleton_friendly );
++
++        history_skeleton.setup( XOR( "history skeleton" ), XOR( "history_skeleton" ) );
++        RegisterElement( &history_skeleton );
+ 		box_enemy.setup( XOR( "color" ), XOR( "box_enemy" ), { 150, 200, 60 } );
+ 		box_enemy.AddShowCallback( callbacks::EspColor2 );
+ 		RegisterElement( &box_enemy );
+@@ -609,6 +629,16 @@
+ 		glow_blend.setup( XOR( "opacity" ), XOR( "glow_blend" ), 10.f, 100.f, true, 0, 60.f, 1.f, XOR( L"%" ) );
+ 		glow_blend.AddShowCallback( callbacks::VisualGroup3 );
+ 		RegisterElement( &glow_blend, 1 );
++
++        projectile_glow.setup( XOR( "projectile glow" ), XOR( "projectile_glow" ) );
++        projectile_glow.AddShowCallback( callbacks::VisualGroup3 );
++        RegisterElement( &projectile_glow, 1 );
++        projectile_glow_color.setup( XOR( "projectile color" ), XOR( "projectile_glow_color" ), { 150, 200, 60 } );
++        projectile_glow_color.AddShowCallback( callbacks::VisualGroup3 );
++        RegisterElement( &projectile_glow_color, 1 );
++        projectile_glow_blend.setup( XOR( "projectile opacity" ), XOR( "projectile_glow_blend" ), 10.f, 100.f, true, 0, 60.f, 1.f, XOR( L"%" ) );
++        projectile_glow_blend.AddShowCallback( callbacks::VisualGroup3 );
++        RegisterElement( &projectile_glow_blend, 1 );
+ 	}
+ };
+ 
+@@ -1970,6 +2000,7 @@
+ 	Checkbox autoaccept;
+ 	Checkbox unlock;
+ 	Checkbox hitmarker;
++    Checkbox hitmarker3d;
+ 	Checkbox ragdoll_force;
+ 	Checkbox killfeed;
+ 	Checkbox ranks;
+@@ -2056,6 +2087,8 @@
+ 
+ 		hitmarker.setup( XOR( "hitmarker" ), XOR( "hitmarker" ) );
+ 		RegisterElement( &hitmarker, 1 );
++        hitmarker3d.setup( XOR( "3d hitmarker" ), XOR( "hitmarker3d" ) );
++        RegisterElement( &hitmarker3d, 1 );
+ 
+ 		ragdoll_force.setup( XOR( "ragdoll force" ), XOR( "ragdoll_force" ) );
+ 		RegisterElement( &ragdoll_force, 1 );
+diff --git a/netchannel.cpp b/netchannel.cpp
+--- a/netchannel.cpp
++++ b/netchannel.cpp
+@@ -11,8 +11,9 @@
+ 	// the current uninterrupted reliable-state history.
+ 	if( !data && channel == g_csgo.m_net && g_aimbot.m_fake_latency &&
+ 		g_csgo.m_globals && g_csgo.m_engine->IsInGame( ) &&
+-		feature_helpers::is_finite( g_cl.m_latency ) && feature_helpers::is_finite( g_cl.m_lerp ) ) {
+-		const float delay = std::max( 0.f, g_menu.main.misc.fake_latency_amt.get( ) / 1000.f - g_cl.m_latency - g_cl.m_lerp );
++        feature_helpers::is_finite( g_menu.main.misc.fake_latency_amt.get( ) ) ) {
++        // The supplied source treats this slider as additional delay in milliseconds.
++        const float delay = std::clamp( g_menu.main.misc.fake_latency_amt.get( ) / 1000.f, 0.f, .8f );
+ 		const Sequence* old = network_history::sequence_for_delay( g_cl.m_sequences,
+ 			g_csgo.m_globals->m_realtime, delay, reliable, sequence );
+ 		if( old ) {
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -95,6 +95,9 @@
+ }
+ 
+ void Resolver::MatchShot( AimPlayer* data, LagRecord* record ) {
++    if ( !data || !record || !data->m_player || !g_csgo.m_globals ||
++         !feature_helpers::is_finite( record->m_sim_time ) ||
++         !feature_helpers::is_finite( g_csgo.m_globals->m_interval ) || g_csgo.m_globals->m_interval <= 0.f ) return;
+ 	// do not attempt to do this in nospread mode.
+ 	if( g_menu.main.config.mode.get( ) == 1 )
+ 		return;
+@@ -118,7 +121,24 @@
+ 			if( previous && !previous->dormant( ) )
+ 				record->m_eye_angles.x = previous->m_eye_angles.x;
+ 		}
+-	}
++    }
++    else if ( record->m_lag > 2 && feature_helpers::is_finite( record->m_anim_time ) &&
++              feature_helpers::is_finite( record->m_sim_time ) ) {
++        // The supplied resolver also catches shots inside a choked animation interval.
++        const int raw_shot_tick = game::TIME_TO_TICKS( shoot_time - g_csgo.m_globals->m_interval );
++        const int animation_tick = game::TIME_TO_TICKS( record->m_anim_time );
++        const int simulation_tick = game::TIME_TO_TICKS( record->m_sim_time );
++        if ( raw_shot_tick >= animation_tick && raw_shot_tick < simulation_tick ) {
++            for ( const auto& previous : data->m_records ) {
++                if ( !previous || previous.get( ) == record ) continue;
++                if ( previous->dormant( ) ) break;
++                if ( !previous->m_shot && feature_helpers::is_finite( previous->m_eye_angles.x ) ) {
++                    record->m_eye_angles.x = previous->m_eye_angles.x;
++                    break;
++                }
++            }
++        }
++    }
+ }
+ 
+ namespace {
+diff --git a/shots.cpp b/shots.cpp
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -61,6 +61,9 @@
+ 		evt->m_keys->FindKey( HASH( "z" ) )->GetFloat( )
+ 	};
+ 
++    if ( g_menu.main.misc.hitmarker3d.get( ) && g_csgo.m_globals )
++        g_visuals.m_world_hitmarkers.impact( { pos.x, pos.y, pos.z }, g_csgo.m_globals->m_realtime );
++
+ 	// get prediction time at this point.
+ 	time = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
+ 
+@@ -119,6 +122,7 @@
+ }
+ 
+ void Shots::Reset( ) {
++    g_visuals.m_world_hitmarkers.clear( );
+     m_shots.clear( );
+     m_vis_impacts.clear( );
+ }
+@@ -223,8 +227,12 @@
+ 		g_notify.add( out );
+ 	}
+ 
+-	if ( group == HITGROUP_GENERIC )
+-		return;
++    if ( group == HITGROUP_GENERIC )
++        return;
++    if ( g_menu.main.misc.hitmarker3d.get( ) && g_csgo.m_globals ) {
++        const vec3_t origin = target->m_vecOrigin( );
++        g_visuals.m_world_hitmarkers.hurt( { origin.x, origin.y, origin.z }, g_csgo.m_globals->m_realtime );
++    }
+ 
+ 	// if we hit a player, mark vis impacts.
+ 	if ( !m_vis_impacts.empty( ) ) {
+diff --git a/visuals.cpp b/visuals.cpp
+--- a/visuals.cpp
++++ b/visuals.cpp
+@@ -4,75 +4,30 @@
+ Visuals g_visuals{ };;
+ 
+ void Visuals::ModulateWorld( ) {
+-	std::vector< IMaterial* > world, props;
+-
+-	// iterate material handles.
+-	for( uint16_t h{ g_csgo.m_material_system->FirstMaterial( ) }; h != g_csgo.m_material_system->InvalidMaterial( ); h = g_csgo.m_material_system->NextMaterial( h ) ) {
+-		// get material from handle.
+-		IMaterial* mat = g_csgo.m_material_system->GetMaterial( h );
+-		if( !mat )
+-			continue;
+-
+-		// store world materials.
+-		if( FNV1a::get( mat->GetTextureGroupName( ) ) == HASH( "World textures" ) )
+-			world.push_back( mat );
+-
+-		// store props.
+-		else if( FNV1a::get( mat->GetTextureGroupName( ) ) == HASH( "StaticProp textures" ) )
+-			props.push_back( mat );
+-	}
+-
+-	// night.
+-	if( g_menu.main.visuals.world.get( ) == 1 ) {
+-		for( const auto& w : world )
+-			w->ColorModulate( 0.17f, 0.16f, 0.18f );
+-
+-		// IsUsingStaticPropDebugModes my nigga
+-		if( g_csgo.r_DrawSpecificStaticProp->GetInt( ) != 0 ) {
+-			g_csgo.r_DrawSpecificStaticProp->SetValue( 0 );
+-		}
+-
+-		for( const auto& p : props )
+-			p->ColorModulate( 0.5f, 0.5f, 0.5f );
+-	}
+-
+-	// disable night.
+-	else {
+-		for( const auto& w : world )
+-			w->ColorModulate( 1.f, 1.f, 1.f );
+-
+-		// restore r_DrawSpecificStaticProp.
+-		if( g_csgo.r_DrawSpecificStaticProp->GetInt( ) != -1 ) {
+-			g_csgo.r_DrawSpecificStaticProp->SetValue( -1 );
+-		}
+-
+-		for( const auto& p : props )
+-			p->ColorModulate( 1.f, 1.f, 1.f );
+-	}
+-
+-	// transparent props.
+-	if( g_menu.main.visuals.transparent_props.get( ) ) {
+-
+-		// IsUsingStaticPropDebugModes my nigga
+-		if( g_csgo.r_DrawSpecificStaticProp->GetInt( ) != 0 ) {
+-			g_csgo.r_DrawSpecificStaticProp->SetValue( 0 );
+-		}
+-
+-		for( const auto& p : props )
+-			p->AlphaModulate( 0.85f );
+-	}
+-
+-	// disable transparent props.
+-	else {
+-
+-		// restore r_DrawSpecificStaticProp.
+-		if( g_csgo.r_DrawSpecificStaticProp->GetInt( ) != -1 ) {
+-			g_csgo.r_DrawSpecificStaticProp->SetValue( -1 );
+-		}
+-
+-		for( const auto& p : props )
+-			p->AlphaModulate( 1.0f );
+-	}
++    if ( !g_csgo.m_material_system ) return;
++    const bool night = g_menu.main.visuals.world.get( ) == 1;
++    const bool transparent = g_menu.main.visuals.transparent_props.get( );
++    // Both effects require static prop modulation. Set this once so disabling
++    // transparency cannot undo night mode's prop setting.
++    if ( g_csgo.r_DrawSpecificStaticProp ) {
++        const int desired = night || transparent ? 0 : -1;
++        if ( g_csgo.r_DrawSpecificStaticProp->GetInt( ) != desired )
++            g_csgo.r_DrawSpecificStaticProp->SetValue( desired );
++    }
++    for ( uint16_t h{ g_csgo.m_material_system->FirstMaterial( ) };
++          h != g_csgo.m_material_system->InvalidMaterial( ); h = g_csgo.m_material_system->NextMaterial( h ) ) {
++        IMaterial* mat = g_csgo.m_material_system->GetMaterial( h );
++        if ( !mat || !mat->GetTextureGroupName( ) ) continue;
++        const auto group = FNV1a::get( mat->GetTextureGroupName( ) );
++        if ( group == HASH( "World textures" ) ) {
++            if ( night ) mat->ColorModulate( .17f, .16f, .18f );
++            else mat->ColorModulate( 1.f, 1.f, 1.f );
++        } else if ( group == HASH( "StaticProp textures" ) ) {
++            const float color = night ? .5f : 1.f;
++            mat->ColorModulate( color, color, color );
++            mat->AlphaModulate( transparent ? .85f : 1.f );
++        }
++    }
+ }
+ 
+ void Visuals::ThirdpersonThink( ) {
+@@ -169,6 +124,30 @@
+ 	render::line( x - line, y + line, x - ( line / 4 ), y + ( line / 4 ), { 200, 200, 200, alpha } );
+ 	render::line( x + line, y + line, x + ( line / 4 ), y + ( line / 4 ), { 200, 200, 200, alpha } );
+ 	render::line( x + line, y - line, x + ( line / 4 ), y - ( line / 4 ), { 200, 200, 200, alpha } );
++}
++
++void Visuals::Hitmarker3D( ) {
++    if ( !g_menu.main.misc.hitmarker3d.get( ) || !g_cl.m_processing || !g_csgo.m_globals ) {
++        m_world_hitmarkers.clear( );
++        return;
++    }
++    const float now = g_csgo.m_globals->m_realtime;
++    m_world_hitmarkers.update( now );
++    if ( !feature_helpers::is_finite( now ) ) return;
++    for ( const auto& marker : m_world_hitmarkers.markers( ) ) {
++        vec2_t screen;
++        if ( !render::WorldToScreen( { marker.position.x, marker.position.y, marker.position.z }, screen ) ||
++             !feature_helpers::is_finite( screen.x ) || !feature_helpers::is_finite( screen.y ) ||
++             std::fabs( screen.x ) > 100000.f || std::fabs( screen.y ) > 100000.f ) continue;
++        const float age = now - marker.time;
++        const int alpha = static_cast< int >( 255.f * std::clamp( ( 1.2f - age ) / .4f, 0.f, 1.f ) );
++        const Color color{ 255, 255, 255, alpha };
++        const int x = static_cast< int >( screen.x ), y = static_cast< int >( screen.y );
++        render::line( x - 2, y - 2, x - 4, y - 4, color );
++        render::line( x - 2, y + 2, x - 4, y + 4, color );
++        render::line( x + 2, y + 2, x + 4, y + 4, color );
++        render::line( x + 2, y - 2, x + 4, y - 4, color );
++    }
+ }
+ 
+ void Visuals::NoSmoke( ) {
+@@ -284,6 +263,7 @@
+ 	Spectators( );
+ 	PenetrationCrosshair( );
+ 	Hitmarker( );
++    Hitmarker3D( );
+ 	DrawPlantedC4( );
+ }
+ 
+@@ -770,8 +750,8 @@
+ 	color = enemy ? g_menu.main.players.box_enemy.get( ) : g_menu.main.players.box_friendly.get( );
+ 
+ 	if( dormant && dormant_esp ) {
+-		alpha = 112;
+-		low_alpha = 80;
++        alpha = 180;
++        low_alpha = 80;
+ 
+ 		// fade.
+ 		if( dt > DORMANT_FADE_TIME ) {
+@@ -808,13 +788,19 @@
+ 	bool bone_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::skeleton, !enemy ) );
+ 	if( bone_esp )
+ 		DrawSkeleton( player, alpha );
++    if ( enemy && g_menu.main.players.history_skeleton.get( ) )
++        DrawHistorySkeleton( player, alpha );
+ 
+ 	// is box esp enabled for this player.
+ 	bool box_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::box, !enemy ) );
+ 
+ 	// render box if specified.
+-	if( box_esp )
+-		render::rect_outlined( box.x, box.y, box.w, box.h, color, { 10, 10, 10, low_alpha } );
++    if ( box_esp ) {
++        // Preserve the configured team color while using the supplied triple outline.
++        render::rect( box.x, box.y, box.w, box.h, color );
++        render::rect( box.x - 1, box.y - 1, box.w + 2, box.h + 2, { 0, 0, 0, low_alpha } );
++        render::rect( box.x + 1, box.y + 1, box.w - 2, box.h - 2, { 0, 0, 0, low_alpha } );
++    }
+ 
+ 	// is name esp enabled for this player.
+ 	bool name_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::name, !enemy ) );
+@@ -823,7 +809,8 @@
+ 	if( name_esp ) {
+ 		// fix retards with their namechange meme 
+ 		// the point of this is overflowing unicode compares with hardcoded buffers, good hvh strat
+-		std::string name{ std::string( info.m_name ).substr( 0, 24 ) };
++		std::string name{ info.m_name };
++        if ( name.length( ) > 15 ) { name.resize( 15 ); name.append( XOR( "..." ) ); }
+ 
+ 		Color clr = enemy ? g_menu.main.players.name_color.get( ) : g_menu.main.players.name_friendly_color.get( );
+ 		// override alpha.
+@@ -835,34 +822,23 @@
+ 	// is health esp enabled for this player.
+ 	bool health_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::health, !enemy ) );
+ 
+-	if( health_esp ) {
+-		int y = box.y + 1;
+-		int h = box.h - 2;
+-
+-		// retarded servers that go above 100 hp..
+-		int hp = std::min( 100, player->m_iHealth( ) );
+-
+-		Color health_color = enemy ? g_menu.main.players.health_enemy_color.get( ) : g_menu.main.players.health_friendly_color.get( );
+-		if( g_menu.main.players.health_gradient.get( ) ) {
+-			health_color.r( ) = std::min( ( 510 * ( 100 - hp ) ) / 100, 255 );
+-			health_color.g( ) = std::min( ( 510 * hp ) / 100, 255 );
+-			health_color.b( ) = 0;
+-		}
+-		health_color.a( ) = alpha;
+-
+-		// get hp bar height.
+-		int fill = ( int ) std::round( hp * h / 100.f );
+-
+-		// render background.
+-		render::rect_filled( box.x - 6, y - 1, 4, h + 2, { 10, 10, 10, low_alpha } );
+-
+-		// render actual bar.
+-		render::rect( box.x - 5, y + h - fill, 2, fill, health_color );
+-
+-		// if hp is below max, draw a string.
+-		if( hp < 100 )
+-			render::esp_small.string( box.x - 5, y + ( h - fill ) - 5, { 255, 255, 255, low_alpha }, std::to_string( hp ), render::ALIGN_CENTER );
+-	}
++    if ( health_esp ) {
++        const int actual_hp = player->m_iHealth( );
++        const int hp = std::clamp( actual_hp, 0, 100 );
++        const int fill = std::clamp( static_cast< int >( hp * box.h / 100.f ), 0, box.h );
++        Color health_color = enemy ? g_menu.main.players.health_enemy_color.get( ) : g_menu.main.players.health_friendly_color.get( );
++        if ( g_menu.main.players.health_gradient.get( ) ) {
++            health_color.r( ) = std::min( ( 510 * ( 100 - hp ) ) / 100, 255 );
++            health_color.g( ) = std::min( ( 510 * hp ) / 100, 255 );
++            health_color.b( ) = 0;
++        }
++        health_color.a( ) = alpha;
++        render::rect_filled( box.x - 6, box.y - 1, 4, box.h + 2, { 0, 0, 0, low_alpha } );
++        render::rect_filled( box.x - 5, box.y + box.h - fill, 2, fill, health_color );
++        if ( actual_hp <= 92 || actual_hp > 100 )
++            render::esp_small.string( box.x - 5, box.y + box.h - fill - 7, { 255, 255, 255, low_alpha },
++                std::to_string( actual_hp ), render::ALIGN_CENTER );
++    }
+ 
+ 	// draw flags.
+ 	{
+@@ -983,33 +959,21 @@
+ 					// set reload state.
+ 					bool reload = ( layer1->m_weight != 0.f ) && ( player->GetSequenceActivity( layer1->m_sequence ) == 967 );
+ 
+-					// ammo bar.
+-					if( max != -1 && g_menu.main.players.ammo.get( ) ) {
+-						// check for reload.
+-						if( reload )
+-							scale = layer1->m_cycle;
+-
+-						// not reloading.
+-						// make the division of 2 ints produce a float instead of another int.
+-						else
+-							scale = ( float ) current / max;
+-
+-						// relative to bar.
+-						bar = ( int ) std::round( ( box.w - 2 ) * scale );
+-
+-						// draw.
+-						render::rect_filled( box.x, box.y + box.h + 2 + offset, box.w, 4, { 10, 10, 10, low_alpha } );
+-
+-						Color clr = g_menu.main.players.ammo_color.get( );
+-						clr.a( ) = alpha;
+-						render::rect( box.x + 1, box.y + box.h + 3 + offset, bar, 2, clr );
+-
+-						// less then a 5th of the bullets left.
+-						if( current <= ( int ) std::round( max / 5 ) && !reload )
+-							render::esp_small.string( box.x + bar, box.y + box.h + offset, { 255, 255, 255, low_alpha }, std::to_string( current ), render::ALIGN_CENTER );
+-
+-						offset += 6;
+-					}
++                    // The supplied bar style keeps reload progress smooth.
++                    if ( max > 0 && g_menu.main.players.ammo.get( ) ) {
++                        const int clip = player->dormant( ) ? max : current;
++                        scale = reload ? layer1->m_cycle : static_cast< float >( clip ) / max;
++                        scale = feature_helpers::is_finite( scale ) ? std::clamp( scale, 0.f, 1.f ) : 0.f;
++                        bar = std::clamp( static_cast< int >( ( box.w + 1 ) * scale ), 0, box.w );
++                        Color clr = g_menu.main.players.ammo_color.get( );
++                        clr.a( ) = alpha;
++                        render::rect_filled( box.x - 1, box.y + box.h + offset - 1, box.w + 2, 4, { 0, 0, 0, low_alpha } );
++                        render::rect_filled( box.x, box.y + box.h + offset, bar, 2, clr );
++                        if ( clip > 0 && clip <= static_cast< int >( std::floor( max * .9f ) ) && !reload )
++                            render::esp_small.string( box.x + bar, box.y + box.h + offset - 3,
++                                { 255, 255, 255, low_alpha }, std::to_string( clip ), render::ALIGN_CENTER );
++                        offset += 4;
++                    }
+ 
+ 					// text.
+ 					if( weapon_text ) {
+@@ -1140,28 +1104,33 @@
+ }
+ 
+ bool Visuals::GetPlayerBoxRect( Player* player, Rect& box ) {
+-	vec3_t origin, mins, maxs;
+-	vec2_t bottom, top;
+-
+-	// get interpolated origin.
+-	origin = player->GetAbsOrigin( );
+-
+-	// get hitbox bounds.
+-	player->ComputeHitboxSurroundingBox( &mins, &maxs );
+-
+-	// correct x and y coordinates.
+-	mins = { origin.x, origin.y, mins.z };
+-	maxs = { origin.x, origin.y, maxs.z + 8.f };
+-
+-	if( !render::WorldToScreen( mins, bottom ) || !render::WorldToScreen( maxs, top ) )
+-		return false;
+-
+-	box.h = bottom.y - top.y;
+-	box.w = box.h / 2.f;
+-	box.x = bottom.x - ( box.w / 2.f );
+-	box.y = bottom.y - box.h;
+-
+-	return true;
++    if ( !player || !g_csgo.AngleMatrix ) return false;
++    const vec3_t mins = player->m_vecMins( ), maxs = player->m_vecMaxs( );
++    matrix3x4_t frame;
++    g_csgo.AngleMatrix( player->GetAbsAngles( ), frame );
++    frame.SetOrigin( player->GetAbsOrigin( ) );
++    const vec3_t corners[ 8 ] = {
++        { mins.x, mins.y, mins.z }, { mins.x, maxs.y, mins.z },
++        { maxs.x, maxs.y, mins.z }, { maxs.x, mins.y, mins.z },
++        { maxs.x, maxs.y, maxs.z }, { mins.x, maxs.y, maxs.z },
++        { mins.x, mins.y, maxs.z }, { maxs.x, mins.y, maxs.z }
++    };
++    vec2_t screen[ 8 ];
++    for ( int i{}; i < 8; ++i ) {
++        vec3_t point;
++        math::VectorTransform( corners[ i ], frame, point );
++        if ( !render::WorldToScreen( point, screen[ i ] ) ||
++             !feature_helpers::is_finite( screen[ i ].x ) || !feature_helpers::is_finite( screen[ i ].y ) ||
++             std::fabs( screen[ i ].x ) > 100000.f || std::fabs( screen[ i ].y ) > 100000.f ) return false;
++    }
++    float left = screen[ 0 ].x, right = left, top = screen[ 0 ].y, bottom = top;
++    for ( int i = 1; i < 8; ++i ) {
++        left = std::min( left, screen[ i ].x ); right = std::max( right, screen[ i ].x );
++        top = std::min( top, screen[ i ].y ); bottom = std::max( bottom, screen[ i ].y );
++    }
++    if ( right <= left || bottom <= top ) return false;
++    box.x = left; box.y = top; box.w = right - left; box.h = bottom - top;
++    return box.w > 1 && box.h > 1;
+ }
+ 
+ void Visuals::DrawHistorySkeleton( Player* player, int opacity ) {
+@@ -1203,12 +1172,8 @@
+ 
+ 		// get parent bone.
+ 		parent = bone->m_parent;
+-		if( parent == -1 )
+-			continue;
+-
+-		// resolve main bone and parent bone positions.
+-		record->m_bones->get_bone( bone_pos, i );
+-		record->m_bones->get_bone( parent_pos, parent );
++        if ( i >= 128 || parent < 0 || parent >= 128 ) continue;
++        if ( !record->m_bones->get_bone( bone_pos, i ) || !record->m_bones->get_bone( parent_pos, parent ) ) continue;
+ 
+ 		Color clr = player->enemy( g_cl.m_local ) ? g_menu.main.players.skeleton_enemy.get( ) : g_menu.main.players.skeleton_friendly.get( );
+ 		clr.a( ) = opacity;
+@@ -1281,9 +1246,23 @@
+ 	for( int i{ }; i < g_csgo.m_glow->m_object_definitions.Count( ); ++i ) {
+ 		GlowObjectDefinition_t* obj = &g_csgo.m_glow->m_object_definitions[ i ];
+ 
+-		// skip non-players.
+-		if( !obj->m_entity || !obj->m_entity->IsPlayer( ) )
+-			continue;
++        if ( !obj->m_entity ) continue;
++        if ( !obj->m_entity->IsPlayer( ) ) {
++            const bool projectile = obj->m_entity->is( HASH( "CInferno" ) ) ||
++                obj->m_entity->is( HASH( "CSmokeGrenadeProjectile" ) ) ||
++                obj->m_entity->is( HASH( "CBaseCSGrenadeProjectile" ) ) ||
++                obj->m_entity->is( HASH( "CMolotovProjectile" ) ) ||
++                obj->m_entity->is( HASH( "CDecoyProjectile" ) );
++            if ( projectile && g_menu.main.players.projectile_glow.get( ) ) {
++                Color glow = g_menu.main.players.projectile_glow_color.get( );
++                obj->m_render_occluded = true;
++                obj->m_render_unoccluded = false;
++                obj->m_render_full_bloom = false;
++                obj->m_color = { glow.r( ) / 255.f, glow.g( ) / 255.f, glow.b( ) / 255.f };
++                obj->m_alpha = std::clamp( g_menu.main.players.projectile_glow_blend.get( ) / 100.f, 0.f, 1.f );
++            }
++            continue;
++        }
+ 
+ 		// get player ptr.
+ 		player = obj->m_entity->as< Player* >( );
+diff --git a/visuals.h b/visuals.h
+--- a/visuals.h
++++ b/visuals.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "impact_marker.h"
+ 
+ struct OffScreenDamageData_t {
+     float m_time, m_color_step;
+@@ -15,6 +16,7 @@
+     std::array< OffScreenDamageData_t, 64 > m_offscreen_damage;
+ 	vec2_t                                  m_crosshair;
+ 	bool                                    m_thirdperson;
++    impact_marker::state m_world_hitmarkers{};
+ 	float					                m_hit_start, m_hit_end, m_hit_duration;
+ 
+     // info about planted c4.
+@@ -92,6 +94,7 @@
+ 	static void ModulateWorld( );
+ 	void ThirdpersonThink( );
+ 	void Hitmarker( );
++    void Hitmarker3D( );
+ 	void NoSmoke( );
+ 	void think( );
+ 	void Spectators( );

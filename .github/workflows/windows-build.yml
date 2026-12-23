@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Test visual and prediction helpers
         run: |
-          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test adaptive_resolver_test bone_cache_isolation_test menu_layout_test foot_yaw_test; do
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test adaptive_resolver_test bone_cache_isolation_test menu_layout_test foot_yaw_test impact_marker_test; do
             g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
             "/tmp/${test}"
           done
@@ -40,6 +40,7 @@ jobs:
           python3 tests/foot_yaw_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_model_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/menu_contract_test.py "$RUNNER_TEMP/menu-before-redesign.h" "$RUNNER_TEMP/fakelag-upstream/menu.h"
           python3 tests/menu_ui_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
 
@@ -103,6 +104,18 @@ jobs:
           $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
           $testExe = Join-Path $env:RUNNER_TEMP 'foot-yaw-test.exe'
           $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\foot_yaw_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
+          & cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test 3D hitmarker matching with the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
+          $testExe = Join-Path $env:RUNNER_TEMP 'impact-marker-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\impact_marker_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
           & cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -177,11 +190,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0032-aimbot-scan-performance.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0033-source-port.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/adaptive_resolver.h" upstream/adaptive_resolver.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/foot_yaw.h" upstream/foot_yaw.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/impact_marker.h" upstream/impact_marker.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/animation_reconstruction.h" upstream/animation_reconstruction.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/resolver_feedback.h" upstream/resolver_feedback.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/gk_options.h" upstream/gk_options.h

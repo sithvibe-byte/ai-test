@@ -34,13 +34,31 @@ Press **Insert** to open the menu. Choose a section on the left and a tab across
 
 <!-- coderabbit-ai-generated-section:v1:b3bfe51fe72d51d6191cd608726aa694ad3dbf53da7a0e26428b17c0de729158 -->
 
-The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow; enemy chams support shaded and flat materials. The `visual extras` tab includes weapon chams, flat self chams and a proximity-based grenade warning.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a331a4bb75bc9905a12b62cd4cb95e3e7d34bbe91bcebb2fdde80c7cf5bc6ae9 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9c6829240a8147eaf368426b2be82538d036a5edc752efee48d589244dac03c4 -->
+
+The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow; enemy chams support shaded and flat materials. The `visual extras` tab includes weapon chams, flat self chams and a proximity-based grenade warning. Player boxes use the supplied fork’s projected collision bounds and outline style; historical skeletons and projectile glow have separate controls. World material settings retain night-mode prop coloring when transparency is disabled. The misc tab includes a 3D hitmarker, matched to local bullet impacts and hurt events in either order.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:f3c413453f8caacc7c3d0cc1a085dad0d1bd31d307c71bbe5fc3c840d3bf6e89 -->
 
-The `twist` tab provides optional experimental moving twist and a hold key for forced real-yaw oscillation, with amount and period controls. Anti-aim and a yaw mode must be enabled for the key to work. Stand and air fake body menus include jitter and custom offsets, configured in the `twist` tab. The provided files contain distortion configuration names but no complete distortion implementation, so the key uses a bounded oscillation rather than claiming to reproduce that source.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:facdca6a539d38c50ee06c9e983a78ea74253114af295f16dd1f1854a5a1db1e -->
+
+The `twist` tab provides optional experimental moving twist and a hold key for forced real-yaw oscillation, with amount and period controls. Anti-aim and a yaw mode must be enabled for the key to work. Stand and air fake body menus include jitter and custom offsets, configured in the `twist` tab. The provided files contain distortion configuration names but no complete distortion implementation, so the key uses a bounded oscillation rather than claiming to reproduce that source. The default anti-aim uses the supplied fork’s directional cover sampling. Standing controls include avoid-last-move and flick-twice options; the existing manual and optional twist controls remain available.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The separate `onetap aa` tab enables an adapted legacy breaker and distortion from the supplied reconstruction; the main anti-aim enable must also be on. Its mode uses the existing movement, packet and animation interfaces and supersedes the original yaw and fake-last-move controls while active. The source's other fake-angle branch and optional pseudo-weapon safe-break check are unavailable. <!-- coderabbit-ai-generated:v1 -->
 
@@ -56,7 +74,13 @@ OneTap no longer alternates packet sends on its own when fake lag is off. The en
 
 <!-- coderabbit-ai-generated-section:v1:89df505a554efa6a0abe43546138a2eed6cc161a263a0dcdd9f18ca07dc37a81 -->
 
-Fake latency uses recorded incoming sequences without crossing a reliable-state change; it may add less latency when suitable history is unavailable. While it is active, the engine schedules events normally instead of forcing all pending events immediately. Enemy history chams draw a valid recorded pose and work independently of normal enemy chams.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7fbdb94d68020100633f9be2416728b4de8d12f0222809acb0e02acf8e593db4 -->
+
+Fake latency uses recorded incoming sequences without crossing a reliable-state change; it may add less latency when suitable history is unavailable. The fake-latency slider specifies extra delay in milliseconds. The server’s maximum unlag still limits usable history. While fake latency is active, the engine schedules events normally instead of forcing all pending events immediately. Enemy history chams draw a valid recorded pose and work independently of normal enemy chams.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
