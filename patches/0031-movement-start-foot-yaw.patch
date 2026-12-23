@@ -1,0 +1,164 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -153,8 +153,9 @@
+ 	float scale = static_cast< float >( consistency ) / static_cast< float >( size ); 
+ 	bool fake = scale > 1.f && g_menu.main.aimbot.correct.get( );
+ 
+-	// if using fake angles, correct angles.
+-	if ( fake || g_resolver.ShouldOverride( m_player ) )
++	// The movement-start evidence can also apply when the player is not choking.
++	const bool move_start = g_menu.main.aimbot.correct.get( ) && g_resolver.PrepareMovementFootYaw( m_player, record );
++	if ( fake || move_start || g_resolver.ShouldOverride( m_player ) )
+ 		g_resolver.ResolveAngles( m_player, record );
+ 
+ 	// set stuff before animating.
+diff --git a/lagrecord.h b/lagrecord.h
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -109,6 +109,9 @@
+     float m_network_yaw{};
+     int m_resolver_hypothesis{ -1 }, m_resolver_context{ -1 };
+     bool m_resolver_body_update{};
++    std::array< float, 8 > m_start_feet_yaw{};
++    int m_start_feet_count{};
++    unsigned m_start_feet_mask{};
+ 	size_t m_mode;
+ 	bool   m_fake_walk;
+ 	bool   m_shot;
+@@ -175,6 +178,8 @@
+         m_network_yaw = m_eye_angles.y;
+         m_resolver_hypothesis = m_resolver_context = -1;
+         m_resolver_body_update = false;
++        m_start_feet_count = 0;
++        m_start_feet_mask = 0;
+ 
+ 		// get lag.
+ 		m_lag = game::TIME_TO_TICKS( m_sim_time - m_old_sim_time );
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "foot_yaw.h"
+ 
+ Resolver g_resolver{};;
+ 
+@@ -120,6 +121,92 @@
+ 	}
+ }
+ 
++namespace {
++// Model groups may span several committed regions; never read an unchecked range.
++bool readable_model_range( const void* pointer, std::size_t size ) {
++    if( !pointer || !size || !g_winapi.VirtualQuery ) return false;
++    const uintptr_t start = reinterpret_cast< uintptr_t >( pointer );
++    if( size > std::numeric_limits< uintptr_t >::max( ) - start ) return false;
++    const uintptr_t end = start + size;
++    uintptr_t current = start;
++    while( current < end ) {
++        MEMORY_BASIC_INFORMATION info{};
++        if( !g_winapi.VirtualQuery( reinterpret_cast< const void* >( current ), &info, sizeof( info ) ) ||
++            info.State != MEM_COMMIT || ( info.Protect & ( PAGE_NOACCESS | PAGE_GUARD ) ) ||
++            !( info.Protect & ( PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
++                                PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY ) ) ) return false;
++        const uintptr_t base = reinterpret_cast< uintptr_t >( info.BaseAddress );
++        if( base > current || info.RegionSize > std::numeric_limits< uintptr_t >::max( ) - base ) return false;
++        const uintptr_t next = base + info.RegionSize;
++        if( next <= current ) return false;
++        current = next;
++    }
++    return true;
++}
++
++template< typename T >
++bool read_model_value( uintptr_t address, T& value ) {
++    if( !readable_model_range( reinterpret_cast< const void* >( address ), sizeof( T ) ) ) return false;
++    std::memcpy( &value, reinterpret_cast< const void* >( address ), sizeof( T ) );
++    return true;
++}
++
++bool movement_tags( Player* player, int sequence, foot_yaw::tags& tags ) {
++    if( !player || sequence < 2 || !g_csgo.studioHdr ) return false;
++    CStudioHdr* studio = player->m_studioHdr( );
++    if( !readable_model_range( studio, sizeof( CStudioHdr ) ) || !studio->m_pStudioHdr ) return false;
++    const uintptr_t root = reinterpret_cast< uintptr_t >( studio->m_pStudioHdr );
++    int count{};
++    // The checked 2018 client reads local sequence count at 0xbc, or virtual count at 0x14.
++    const uintptr_t count_base = studio->m_pVModel ? reinterpret_cast< uintptr_t >( studio->m_pVModel ) : root;
++    const uintptr_t count_offset = studio->m_pVModel ? 0x14u : 0xbcu;
++    if( count_base > std::numeric_limits< uintptr_t >::max( ) - count_offset ||
++        !read_model_value( count_base + count_offset, count ) || count <= 0 || count > 8192 || sequence >= count ) return false;
++    using sequence_fn = void* ( __thiscall* )( CStudioHdr*, int );
++    static const Address lookup = pattern::find( g_csgo.m_client_dll, XOR(
++        "55 8B EC 83 79 04 00 75 25 8B 45 08 8B 09 85 C0 78 08 3B 81 BC 00 00 00 7C 02 33 C0 69 C0 D4 00 00 00 03 81 C0 00 00 00 03 C1 5D C2 04 00 5D E9 ? ? ? ?" ) );
++    sequence_fn get_sequence = lookup.as< sequence_fn >( );
++    if( !get_sequence ) return false;
++    void* descriptor = get_sequence( studio, sequence );
++    if( !readable_model_range( descriptor, foot_yaw::sequence_size ) ) return false;
++    const uintptr_t desc = reinterpret_cast< uintptr_t >( descriptor );
++    std::int32_t delta{};
++    if( !read_model_value( desc, delta ) ) return false;
++    const std::int64_t model_value = static_cast< std::int64_t >( desc ) + delta;
++    if( model_value <= 0 || static_cast< std::uint64_t >( model_value ) > std::numeric_limits< uintptr_t >::max( ) ) return false;
++    const uintptr_t model = static_cast< uintptr_t >( model_value );
++    std::int32_t length{};
++    if( model > std::numeric_limits< uintptr_t >::max( ) - 0x4cu ||
++        !read_model_value( model + 0x4cu, length ) || length <= 0 || length > 64 * 1024 * 1024 ||
++        desc < model || !readable_model_range( reinterpret_cast< const void* >( model ), static_cast< std::size_t >( length ) ) ) return false;
++    return foot_yaw::read_tags( reinterpret_cast< const std::uint8_t* >( model ), static_cast< std::size_t >( length ),
++        static_cast< std::size_t >( desc - model ), tags );
++}
++}
++
++bool Resolver::PrepareMovementFootYaw( Player* player, LagRecord* record ) {
++    if( !record ) return false;
++    record->m_start_feet_count = 0;
++    record->m_start_feet_mask = 0;
++    if( !player || player->index( ) < 1 || player->index( ) > 64 || !g_csgo.m_globals ) return false;
++    AimPlayer* data = &g_aimbot.m_players[ player->index( ) - 1 ];
++    if( data->m_player != player || data->m_records.size( ) < 2 || data->m_records.front( ).get( ) != record ) return false;
++    const LagRecord* previous = data->m_records[ 1 ].get( );
++    if( !previous || previous->m_player != player ) return false;
++    if( !foot_yaw::movement_start( ( record->m_flags & FL_ONGROUND ) != 0, ( previous->m_flags & FL_ONGROUND ) != 0,
++        previous->m_dormant, record->m_fake_walk, previous->m_fake_walk, record->m_anim_velocity.length_2d( ),
++        previous->m_anim_velocity.length_2d( ), previous->m_layers[ 6 ].m_weight, record->m_lag,
++        record->m_sim_time - previous->m_sim_time, g_csgo.m_globals->m_interval ) ) return false;
++    foot_yaw::tags tags{};
++    if( !movement_tags( player, record->m_layers[ 6 ].m_sequence, tags ) || tags.present != 0xffu ) return false;
++    const auto result = foot_yaw::estimate( tags, record->m_anim_velocity.x, record->m_anim_velocity.y,
++        record->m_layers[ 6 ].m_playback_rate, record->m_layers[ 6 ].m_cycle );
++    record->m_start_feet_yaw = result.yaw;
++    record->m_start_feet_count = result.count;
++    record->m_start_feet_mask = result.present;
++    return result.count > 0;
++}
++
+ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+     if ( !player || !record || player->index( ) < 1 || player->index( ) > 64 ) return;
+     AimPlayer* data = &g_aimbot.m_players[ player->index( ) - 1 ];
+@@ -139,6 +226,13 @@
+     sample.fake_walk = record->m_fake_walk;
+     sample.velocity_valid = velocity_valid;
+     if ( velocity_valid ) sample.velocity_yaw = math::rad_to_deg( std::atan2( velocity.y, velocity.x ) );
++    // Start-cycle evidence is valid only for the original movement-start record.
++    if ( !predicted && !data->m_records.empty( ) && data->m_records.front( ).get( ) == record &&
++         record->m_start_feet_count > 0 && record->m_start_feet_count <= 8 ) {
++        sample.start_feet_count = record->m_start_feet_count;
++        sample.start_feet_mask = record->m_start_feet_mask;
++        std::copy( record->m_start_feet_yaw.begin( ), record->m_start_feet_yaw.end( ), sample.start_feet_yaw );
++    }
+ 
+     auto& state = data->m_resolver_state;
+     const bool network_record = !predicted && !data->m_records.empty( ) && data->m_records.front( ).get( ) == record;
+diff --git a/resolver.h b/resolver.h
+--- a/resolver.h
++++ b/resolver.h
+@@ -27,6 +27,7 @@
+ 	float GetAwayAngle( LagRecord* record );
+ 
+ 	void MatchShot( AimPlayer* data, LagRecord* record );
++	bool PrepareMovementFootYaw( Player* player, LagRecord* record );
+ 	void ResolveAngles( Player* player, LagRecord* record );
+ };
+ 

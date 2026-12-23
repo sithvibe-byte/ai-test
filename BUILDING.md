@@ -138,7 +138,13 @@ The `resolver` override key supports hold or toggle mode. It selects the eligibl
 
 <!-- coderabbit-ai-generated-section:v1:dfbd8ea3aa6a47cf0cb8c49cd1feb9b25b6fe6ec97251a44bb5b1b2f0cf5c68e -->
 
-The replacement resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. It detects alternating network yaw patterns, keeps feedback for their phases separate, and can reuse a consistent recent moving offset. Confirmed head hits and plausible head misses provide short-lived feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. These are heuristic estimates and have not been validated in-game. Anti-aim respects manual directions and skips ladders and noclip.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:81c314a10ea97adc1d31a5be93c89fcc777e768400a0a511e44d7bdb3eafe9af -->
+
+The replacement resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. It detects alternating network yaw patterns, keeps feedback for their phases separate, and can reuse a consistent recent moving offset. Confirmed head hits and plausible head misses provide short-lived feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. These are heuristic estimates and have not been validated in-game. Anti-aim respects manual directions and skips ladders and noclip. Grounded movement-start records with consecutive unchoked updates can add foot-yaw hypotheses from all eight movement start-cycle tags in the supported 2018 model format. If tags are missing or cycles match multiple directions, the existing resolver provides the fallback; ambiguous matches remain separate candidates. This calculation is disabled when its model lookup or input checks fail.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

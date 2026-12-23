@@ -8,7 +8,8 @@
 // Independent per-player yaw hypotheses. Inputs are network records, not render poses.
 namespace adaptive_resolver {
 enum context { standing, moving, fakewalking, airborne, context_count };
-enum hypothesis { body, network, mirror, left, right, back, last_move, velocity_left, velocity_right, learned, hypothesis_count };
+enum hypothesis { body, network, mirror, left, right, back, last_move, velocity_left, velocity_right, learned,
+    start_feet_0, start_feet_1, start_feet_2, start_feet_3, start_feet_4, start_feet_5, start_feet_6, start_feet_7, hypothesis_count };
 
 inline float angle( float value ) {
     value = std::fmod( value, 360.f );
@@ -21,6 +22,9 @@ inline float distance( float a, float b ) { return std::fabs( angle( a - b ) ); 
 struct sample {
     float time{}, eye{}, body_yaw{}, speed{}, velocity_yaw{}, away{};
     bool grounded{}, fake_walk{}, velocity_valid{};
+    float start_feet_yaw[ 8 ]{};
+    int start_feet_count{};
+    unsigned start_feet_mask{};
 };
 struct feedback {
     std::uint32_t ticket{};
@@ -141,16 +145,22 @@ struct state {
         const bool learned_valid = movement != moving && stable_moving_offset( s.time, moving_offset );
         const float candidates[ hypothesis_count ] = {
             s.body_yaw, s.eye, 2.f * s.body_yaw - s.eye, s.body_yaw + 58.f, s.body_yaw - 58.f,
-            s.away + 180.f, last_move_yaw, s.velocity_yaw + 90.f, s.velocity_yaw - 90.f, s.eye + moving_offset
+            s.away + 180.f, last_move_yaw, s.velocity_yaw + 90.f, s.velocity_yaw - 90.f, s.eye + moving_offset,
+            s.start_feet_yaw[ 0 ], s.start_feet_yaw[ 1 ], s.start_feet_yaw[ 2 ], s.start_feet_yaw[ 3 ],
+            s.start_feet_yaw[ 4 ], s.start_feet_yaw[ 5 ], s.start_feet_yaw[ 6 ], s.start_feet_yaw[ 7 ]
         };
         float best = -1000.f;
         for ( int i = 0; i < hypothesis_count; ++i ) {
+            if ( i >= start_feet_0 && ( movement != moving || s.start_feet_count < 1 || s.start_feet_count > 8 ||
+                !( s.start_feet_mask & ( 1u << ( i - start_feet_0 ) ) ) || !feature_helpers::is_finite( candidates[ i ] ) ||
+                std::fabs( candidates[ i ] ) > 180.f ) ) continue;
             if ( ( i == last_move && !last_valid ) || ( i == learned && !learned_valid ) ||
                  ( ( i == velocity_left || i == velocity_right ) && ( movement != airborne || !s.velocity_valid ) ) ) continue;
             const float yaw = angle( candidates[ i ] );
             const float relative = angle( yaw - s.body_yaw );
             float score = i == body ? ( movement == moving ? 3.f : .8f ) :
                 i == learned ? 1.25f : i == last_move ? 1.1f : i == back ? .7f : .4f;
+            if ( i >= start_feet_0 ) score = s.start_feet_count == 1 ? 3.25f : 2.75f;
             if ( out.alternating && i == mirror ) score += .5f;
             if ( movement == airborne && ( i == velocity_left || i == velocity_right ) ) score += .5f;
             for ( const auto& event : events ) {

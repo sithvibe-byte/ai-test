@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Exercise the patched resolver methods with movement records and override mocks."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+if len(sys.argv) != 2:
+    raise SystemExit('Usage: python3 tests/foot_yaw_integration_test.py <patched-upstream>')
+root = Path(sys.argv[1]).resolve()
+source = (root / 'resolver.cpp').read_text(encoding='utf-8')
+methods = source[source.index('bool Resolver::PrepareMovementFootYaw('):]
+pre = r'''
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <deque>
+#include <memory>
+#include "foot_yaw.h"
+#include "adaptive_resolver.h"
+#include "resolver_feedback.h"
+#include "anti_aim_options.h"
+constexpr int FL_ONGROUND=1;
+struct vec3_t { float x{},y{},z{}; float length_2d()const{return std::sqrt(x*x+y*y);} };
+struct Layer {int m_sequence{24};float m_weight{},m_playback_rate{.02f},m_cycle{.37f};};
+struct Player {int id{1};int index(){return id;}};
+struct LagRecord {
+ Player* m_player{};int m_flags{1},m_pred_flags{1},m_lag{1};bool m_dormant{},m_fake_walk{},m_shot{},m_resolver_body_update{};
+ float m_sim_time{1},m_pred_time{1},m_anim_time{1},m_network_yaw{20},m_body{},m_away{};
+ vec3_t m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
+ std::array<float,8> m_start_feet_yaw{};int m_start_feet_count{},m_resolver_hypothesis{},m_resolver_context{},m_mode{};unsigned m_start_feet_mask{};
+};
+struct AimPlayer{Player* m_player{};std::deque<std::shared_ptr<LagRecord>>m_records;adaptive_resolver::state m_resolver_state{};float m_body_update{};int m_body_index{};};
+struct Aimbot{AimPlayer m_players[64];}g_aimbot;
+struct Globals{float m_interval{1.f/64.f};};struct Csgo{Globals globals;Globals* m_globals{&globals};}g_csgo;
+struct Config{float get(){return 30.f;}};struct Menu{struct{struct{Config override_yaw;}resolver_extra;}main;}g_menu;
+namespace math{float rad_to_deg(float x){return x*57.2957795f;}void NormalizeAngle(float& x){x=foot_yaw::normalized_yaw(x);}}
+namespace Modes{enum{RESOLVE_BODY,RESOLVE_WALK,RESOLVE_AIR,RESOLVE_STAND,RESOLVE_SHOT};}
+struct Resolver {bool overridden{};int m_mouse_side{1};bool ShouldOverride(Player*){return overridden;}void MatchShot(AimPlayer*,LagRecord*){}float GetAwayAngle(LagRecord*){return 0;}bool PrepareMovementFootYaw(Player*,LagRecord*);void ResolveAngles(Player*,LagRecord*);};
+foot_yaw::tags supplied_tags{};bool tags_available{true};
+bool movement_tags(Player*,int sequence,foot_yaw::tags& tags){tags=supplied_tags;return tags_available&&sequence==24;}
+'''
+post = r'''
+int main(){
+ Player player; Resolver resolver; auto& data=g_aimbot.m_players[0]; data.m_player=&player;
+ auto current=std::make_shared<LagRecord>();auto previous=std::make_shared<LagRecord>();
+ current->m_player=previous->m_player=&player;current->m_anim_velocity={0,100,0};previous->m_sim_time=current->m_sim_time-1.f/64.f;
+ data.m_records={current,previous}; supplied_tags.present=0xffu;supplied_tags.cycle={.35f,.5f,.47f,.25f,.59f,.59f,.43f,.5f};
+ assert(resolver.PrepareMovementFootYaw(&player,current.get()));assert(current->m_start_feet_count==1&&current->m_start_feet_mask==1);
+ resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis==adaptive_resolver::start_feet_0&&std::fabs(current->m_eye_angles.y-90.f)<.01f);
+ current->m_shot=true;resolver.ResolveAngles(&player,current.get());assert(current->m_mode==Modes::RESOLVE_SHOT&&current->m_eye_angles.y==20.f);
+ resolver.overridden=true;resolver.ResolveAngles(&player,current.get());assert(current->m_eye_angles.y==30.f&&current->m_resolver_hypothesis==-1);resolver.overridden=false;current->m_shot=false;
+ current->m_pred_time=2.f;current->m_pred_velocity=current->m_anim_velocity;resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis==adaptive_resolver::body);
+ current->m_pred_time=current->m_sim_time;current->m_layers[6].m_cycle=.52f;assert(resolver.PrepareMovementFootYaw(&player,current.get()));
+ assert(current->m_start_feet_count==2&&current->m_start_feet_mask==((1u<<1)|(1u<<7)));resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis==adaptive_resolver::body);
+ supplied_tags.present=0x7fu;assert(!resolver.PrepareMovementFootYaw(&player,current.get())&&current->m_start_feet_count==0);supplied_tags.present=0xffu;
+ previous->m_dormant=true;assert(!resolver.PrepareMovementFootYaw(&player,current.get()));previous->m_dormant=false;
+ current->m_lag=2;assert(!resolver.PrepareMovementFootYaw(&player,current.get()));current->m_lag=1;
+ current->m_flags=0;assert(!resolver.PrepareMovementFootYaw(&player,current.get()));current->m_flags=1;
+ tags_available=false;assert(!resolver.PrepareMovementFootYaw(&player,current.get()));tags_available=true;
+ auto stale=*current;assert(!resolver.PrepareMovementFootYaw(&player,&stale));
+}
+'''
+with tempfile.TemporaryDirectory(prefix='csgo-foot-yaw-') as tmp:
+    path = Path(tmp) / 'integration.cpp'
+    path.write_text(pre + methods + post, encoding='utf-8')
+    for flag in ('-ffast-math', '-fno-fast-math'):
+        binary = Path(tmp) / 'test'
+        subprocess.run(['g++', '-std=c++17', '-O2', flag, '-Wall', '-Wextra', '-Werror', '-I', str(root), str(path), '-o', str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+print('patched movement-start resolver and override integration passed')
