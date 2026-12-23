@@ -1,0 +1,38 @@
+diff --git a/hvh.cpp b/hvh.cpp
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -798,12 +798,7 @@
+ 		m_ot_ground = m_ot_ground_prev = ( g_cl.m_flags & FL_ONGROUND ) != 0;
+ 		m_ot_feet = feature_helpers::is_finite( g_cl.m_abs_yaw ) ? g_cl.m_abs_yaw : 0.f; m_ot_min = -58.f; m_ot_max = 58.f;
+ 	}
+-	// The source alternates commands when no other fake-lag mode is active.
+-	const int fakewalk = g_menu.main.movement.fakewalk.get( );
+-	const bool walking_key = fakewalk > 0 && fakewalk <= 0xfe && g_input.GetKeyState( fakewalk );
+-	if ( *g_cl.m_final_packet && !g_menu.main.antiaim.lag_enable.get( ) && !walking_key &&
+-		!g_cl.m_old_shot && g_cl.m_lag < g_cl.m_max_lag ) *g_cl.m_packet = !g_cl.m_old_packet;
+-
++	// Keep the packet timing selected by SendPacket and the engine.
+ 	auto& settings = g_menu.main.onetap;
+ 	cmd->m_view_angles.x = onetap_math::pitch_of( settings.pitch.get( ), cmd->m_view_angles.x, false );
+ 	float yaw = onetap_math::wrap_yaw( g_cl.m_view_angles.y - 180.f );
+diff --git a/pred.cpp b/pred.cpp
+--- a/pred.cpp
++++ b/pred.cpp
+@@ -41,17 +41,6 @@
+ 		// call CPrediction::Update.
+ 		g_csgo.m_prediction->Update( g_csgo.m_cl->m_delta_tick, valid, start, stop );
+ 	}
+-
+-	static bool unlocked_fakelag = false;
+-	if( !unlocked_fakelag ) {
+-		auto cl_move_clamp = pattern::find( g_csgo.m_engine_dll, XOR("B8 ? ? ? ? 3B F0 0F 4F F0 89 5D FC") ) + 1;
+-		unsigned long protect = 0;
+-
+-		VirtualProtect( ( void * )cl_move_clamp, 4, PAGE_EXECUTE_READWRITE, &protect );
+-		*( std::uint32_t * )cl_move_clamp = 62;
+-		VirtualProtect( ( void * )cl_move_clamp, 4, protect, &protect );
+-		unlocked_fakelag = true;
+-	}
+ }
+ 
+ void InputPrediction::run( ) {

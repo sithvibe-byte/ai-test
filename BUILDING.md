@@ -34,7 +34,13 @@ The `players` tab groups ESP choices in one multiselect. Choose a feature and te
 
 The `twist` tab provides optional experimental moving twist and a hold key for forced real-yaw oscillation, with amount and period controls. Anti-aim and a yaw mode must be enabled for the key to work. Stand and air fake body menus include jitter and custom offsets, configured in the `twist` tab. The provided files contain distortion configuration names but no complete distortion implementation, so the key uses a bounded oscillation rather than claiming to reproduce that source.
 
-The separate `onetap aa` tab enables an adapted legacy breaker and distortion from the supplied reconstruction; the main anti-aim enable must also be on. Its mode uses the existing movement, packet and animation interfaces and supersedes the original yaw and fake-last-move controls while active. The source's other fake-angle branch and optional pseudo-weapon safe-break check are unavailable. Prediction is unchanged because the supplied prediction reconstruction has different, unverified engine assumptions. Test all behavior in the target client.
+The separate `onetap aa` tab enables an adapted legacy breaker and distortion from the supplied reconstruction; the main anti-aim enable must also be on. Its mode uses the existing movement, packet and animation interfaces and supersedes the original yaw and fake-last-move controls while active. The source's other fake-angle branch and optional pseudo-weapon safe-break check are unavailable. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f09f4b645e9e3b8b27fa1cfb88f40ffef4977c645852d334797e5a83eb6ef46d -->
+
+OneTap no longer alternates packet sends on its own when fake lag is off. The engine keeps its original movement command limit. These changes address possible causes of local rubberbanding; confirm the result in-game.
+
+<!-- /coderabbit-ai-generated:v1 --> Test all behavior in the target client.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
