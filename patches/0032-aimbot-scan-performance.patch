@@ -1,0 +1,97 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -990,6 +990,16 @@
+ 	HitscanData_t         scan;
+ 	std::vector< vec3_t > points;
+ 
++    // Scoped to this record scan: repeated modes use the same hitbox geometry.
++    struct CachedTrace { penetration::PenetrationOutput_t out{}; bool tested{}; };
++    struct CachedHitbox {
++        int index{}, hitgroup{};
++        bool valid{};
++        std::vector< vec3_t > points;
++        std::vector< CachedTrace > traces;
++    };
++    std::vector< CachedHitbox > cached_hitboxes;
++
+ 	// get player hp.
+ 	int hp = std::max( 1, m_player->m_iHealth( ) );
+ 
+@@ -1014,13 +1024,35 @@
+ 	for ( const auto &it : m_hitboxes ) {
+ 		done = false;
+ 
+-		// Set up points and capture the hitgroup belonging to this hitbox.
+-		int expected_hitgroup = HITGROUP_GENERIC;
+-		if ( !SetupHitboxPoints( record, record->m_bones, it.m_index, points, expected_hitgroup ) )
+-			continue;
+-
+-		// iterate points on hitbox.
+-		for ( const auto &point : points ) {
++        // Cache only hitboxes used by multiple modes; unique hitboxes keep the
++        // existing allocation pattern. The cache never crosses record scans.
++        bool repeated = false;
++        for ( const auto &other : m_hitboxes ) {
++            if ( other.m_index == it.m_index && other.m_mode != it.m_mode ) {
++                repeated = true;
++                break;
++            }
++        }
++        int expected_hitgroup = HITGROUP_GENERIC;
++        CachedHitbox *cached = nullptr;
++        if ( repeated ) {
++            auto found = std::find_if( cached_hitboxes.begin( ), cached_hitboxes.end( ),
++                [ &it ]( const CachedHitbox &entry ) { return entry.index == it.m_index; } );
++            if ( found == cached_hitboxes.end( ) ) {
++                cached_hitboxes.emplace_back( );
++                cached = &cached_hitboxes.back( );
++                cached->index = it.m_index;
++                cached->valid = SetupHitboxPoints( record, record->m_bones, it.m_index, cached->points, cached->hitgroup );
++                if ( cached->valid ) cached->traces.resize( cached->points.size( ) );
++            } else cached = &*found;
++            if ( !cached->valid ) continue;
++            expected_hitgroup = cached->hitgroup;
++        } else if ( !SetupHitboxPoints( record, record->m_bones, it.m_index, points, expected_hitgroup ) )
++            continue;
++
++        const auto &scan_points = cached ? cached->points : points;
++        for ( size_t point_index{}; point_index < scan_points.size( ); ++point_index ) {
++            const auto &point = scan_points[ point_index ];
+ 			penetration::PenetrationInput_t in;
+ 
+ 			in.m_damage = dmg;
+@@ -1036,10 +1068,22 @@
+ 			else if( it.m_mode == HitscanMode::LETHAL2 )
+ 				in.m_damage = in.m_damage_pen = hp * 0.5f;
+ 
+-			penetration::PenetrationOutput_t out;
++            penetration::PenetrationOutput_t out;
++            bool hit{};
++            CachedTrace *trace = cached ? &cached->traces[ point_index ] : nullptr;
++            if ( trace && trace->tested ) {
++                out = trace->out;
++                // run() fills target, damage, and penetration before applying
++                // either threshold; repeat that final comparison for this mode.
++                hit = out.m_target == m_player &&
++                    out.m_damage >= ( out.m_pen ? in.m_damage_pen : in.m_damage );
++            } else {
++                hit = penetration::run( &in, &out );
++                if ( trace ) { trace->out = out; trace->tested = true; }
++            }
+ 
+ 			// we can hit p!
+-			if ( penetration::run( &in, &out ) ) {
++			if ( hit ) {
+ 
+ 				// A point can be blocked by another body part. Respect the selected region.
+ 				// Zeus damage is deliberately reported as generic by penetration::run.
+@@ -1070,7 +1114,7 @@
+ 
+ 						// if the first point is lethal
+ 						// screw the other ones.
+-						if ( point == points.front( ) && out.m_damage >= m_player->m_iHealth( ) )
++						if ( point == scan_points.front( ) && out.m_damage >= m_player->m_iHealth( ) )
+ 							break;
+ 					}
+ 				}

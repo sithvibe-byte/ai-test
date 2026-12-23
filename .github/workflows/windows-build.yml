@@ -32,12 +32,14 @@ jobs:
           git -C "$RUNNER_TEMP/fakelag-upstream" -c core.autocrlf=false checkout --detach 05f689fee7aa08d7416b4cc7e3f838aa0869536d
           for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
             if [ "$(basename "$patch")" = "0030-menu-redesign.patch" ]; then cp "$RUNNER_TEMP/fakelag-upstream/menu.h" "$RUNNER_TEMP/menu-before-redesign.h"; fi
+            if [ "$(basename "$patch")" = "0032-aimbot-scan-performance.patch" ]; then mkdir -p "$RUNNER_TEMP/aimbot-baseline"; cp "$RUNNER_TEMP/fakelag-upstream/aimbot.cpp" "$RUNNER_TEMP/aimbot-baseline/aimbot.cpp"; fi
             git -C "$RUNNER_TEMP/fakelag-upstream" apply "$patch"
           done
           cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
           python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_model_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/menu_contract_test.py "$RUNNER_TEMP/menu-before-redesign.h" "$RUNNER_TEMP/fakelag-upstream/menu.h"
           python3 tests/menu_ui_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
 
@@ -172,6 +174,8 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0030-menu-redesign.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0031-movement-start-foot-yaw.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0032-aimbot-scan-performance.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
