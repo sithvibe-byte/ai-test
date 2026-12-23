@@ -130,7 +130,13 @@ The replacement resolver ranks per-player yaw hypotheses separately for standing
 
 <!-- coderabbit-ai-generated-section:v1:50a4d37e9fda34775f0dc00eeb4333639f0e6def7522923013e2481d0cb56ad2 -->
 
-Enemy rendering uses normal client interpolation and animation updates. Player backups restore the saved interpolated position, and historical bone builds preserve the live render cache or invalidate it for rebuilding if the cache changes. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live behavior and resolver accuracy still require in-game verification.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9a9ff7035d40b4783598416498510dbc9ebb4e821150c00dd4d6584c84d08296 -->
+
+Enemy rendering uses normal client interpolation and animation updates. Player backups restore the saved interpolated position, and historical bone builds preserve the live render cache or invalidate it for rebuilding if the cache changes. Hit tests prepare the engine bone cache before installing a historical record and restore the saved cache metadata afterward. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live behavior and resolver accuracy still require in-game verification.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
