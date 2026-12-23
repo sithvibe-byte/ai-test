@@ -1,0 +1,273 @@
+diff --git a/chams.cpp b/chams.cpp
+index 6697020..48dd9fb 100644
+--- a/chams.cpp
++++ b/chams.cpp
+@@ -6,6 +6,9 @@ Chams::model_type_t Chams::GetModelType( const ModelRenderInfo_t& info ) {
+ 	// model name.
+ 	//const char* mdl = info.m_model->m_name;
+ 
++	if( !info.m_model )
++		return model_type_t::invalid;
++
+ 	std::string mdl{ info.m_model->m_name };
+ 
+ 	//static auto int_from_chars = [ mdl ]( size_t index ) {
+@@ -281,11 +284,13 @@ void Chams::RenderPlayer( Player* player ) {
+ 			SetAlpha( g_menu.main.players.chams_local_blend.get( ) / 100.f );
+ 
+ 			// set material and color.
+-			SetupMaterial( debugambientcube, g_menu.main.players.chams_local_col.get( ), false );
++			SetupMaterial( g_menu.main.visual_extras.local_flat.get( ) ? debugdrawflat : debugambientcube, g_menu.main.players.chams_local_col.get( ), false );
+ 		}
+ 
+ 		// manually draw the model.
+ 		player->DrawModel( );
++		m_running = false;
++		return;
+ 	}
+ 
+ 	// check if is an enemy.
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+index 151726c..c96bab6 100644
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "feature_helpers.h"
+ 
+ LagCompensation g_lagcomp{};;
+ 
+@@ -93,7 +94,7 @@ bool LagCompensation::StartPrediction( AimPlayer* data ) {
+ 			prevdir = math::rad_to_deg( std::atan2( data->m_records[ 1 ]->m_velocity.y, data->m_records[ 1 ]->m_velocity.x ) );
+ 
+ 		// compute the direction change per tick.
+-		change = ( math::NormalizedAngle( dir - prevdir ) / dt ) * g_csgo.m_globals->m_interval;
++		change = feature_helpers::safe_turn_change( math::NormalizedAngle( dir - prevdir ), dt, g_csgo.m_globals->m_interval );
+ 	}
+ 
+ 	if( std::abs( change ) > 6.f )
+@@ -191,7 +192,7 @@ bool LagCompensation::StartPrediction( AimPlayer* data ) {
+ 
+ 				// compute the ideal strafe angle for this velocity.
+ 				float speed2d = record->m_pred_velocity.length_2d( );
+-				float ideal   = ( speed2d > 0.f ) ? math::rad_to_deg( std::asin( 15.f / speed2d ) ) : 90.f;
++				float ideal   = math::rad_to_deg( std::asin( feature_helpers::strafe_asin_argument( speed2d ) ) );
+ 				math::clamp( ideal, 0.f, 90.f );
+ 
+ 				float smove = 0.f;
+diff --git a/menu.h b/menu.h
+index 2e52e88..0f22fc7 100644
+--- a/menu.h
++++ b/menu.h
+@@ -2078,6 +2078,32 @@ public:
+ 	}
+ };
+ 
++class VisualExtrasTab : public Tab {
++public:
++ Checkbox weapon_chams;
++ Dropdown weapon_material;
++ Colorpicker weapon_color;
++ Slider weapon_blend;
++ Checkbox local_flat;
++ Checkbox grenade_warning;
++
++ void init( ) {
++  SetTitle( XOR( "visual extras" ) );
++  weapon_chams.setup( XOR( "weapon chams" ), XOR( "weapon_chams" ) );
++  RegisterElement( &weapon_chams );
++  weapon_material.setup( XOR( "weapon material" ), XOR( "weapon_material" ), { XOR( "shaded" ), XOR( "flat" ) } );
++  RegisterElement( &weapon_material );
++  weapon_color.setup( XOR( "weapon color" ), XOR( "weapon_color" ), { 150, 200, 60 } );
++  RegisterElement( &weapon_color );
++  weapon_blend.setup( XOR( "weapon opacity" ), XOR( "weapon_blend" ), 10.f, 100.f, false, 0, 100.f, 1.f, XOR( L"%" ) );
++  RegisterElement( &weapon_blend );
++  local_flat.setup( XOR( "flat local chams" ), XOR( "local_chams_flat" ) );
++  RegisterElement( &local_flat );
++  grenade_warning.setup( XOR( "nearby grenade warning" ), XOR( "grenade_warning" ) );
++  RegisterElement( &grenade_warning, 1 );
++ }
++};
++
+ class MainForm : public Form {
+ public:
+ 	// aimbot.
+@@ -2087,6 +2113,7 @@ public:
+ 	// visuals.
+ 	PlayersTab	 players;
+ 	VisualsTab	 visuals;
++	VisualExtrasTab visual_extras;
+ 
+ 	// misc.
+ 	MovementTab  movement;
+@@ -2113,6 +2140,9 @@ public:
+ 		RegisterTab( &visuals );
+ 		visuals.init( );
+ 
++		RegisterTab( &visual_extras );
++		visual_extras.init( );
++
+ 		// misc.
+ 		RegisterTab( &movement );
+ 		movement.init( );
+diff --git a/modelrender.cpp b/modelrender.cpp
+index aced607..1caf6cf 100644
+--- a/modelrender.cpp
++++ b/modelrender.cpp
+@@ -1,11 +1,39 @@
+ #include "includes.h"
++#include "feature_helpers.h"
+ 
+ void Hooks::DrawModelExecute( uintptr_t ctx, const DrawModelState_t& state, const ModelRenderInfo_t& info, matrix3x4_t* bone ) {
++	IMaterial* material = nullptr;
++	float previous_color[ 3 ]{};
++	float previous_blend{};
++	bool old_z_nearer{}, old_no_fog{}, old_ignore_z{};
++
++	if( g_cl.m_processing && info.m_model && !g_chams.m_running &&
++		g_menu.main.visual_extras.weapon_chams.get( ) &&
++		!g_csgo.m_studio_render->m_pForcedMaterial &&
++		feature_helpers::is_weapon_view_model( info.m_model->m_name ) ) {
++		material = g_menu.main.visual_extras.weapon_material.get( ) == 1 ? g_chams.debugdrawflat : g_chams.debugambientcube;
++		if( material ) {
++			g_csgo.m_render_view->GetColorModulation( previous_color );
++			previous_blend = g_csgo.m_render_view->GetBlend( );
++			old_z_nearer = material->GetFlag( MATERIAL_VAR_ZNEARER );
++			old_no_fog = material->GetFlag( MATERIAL_VAR_NOFOG );
++			old_ignore_z = material->GetFlag( MATERIAL_VAR_IGNOREZ );
++			g_chams.SetupMaterial( material, g_menu.main.visual_extras.weapon_color.get( ), false );
++			g_chams.SetAlpha( g_menu.main.visual_extras.weapon_blend.get( ) / 100.f );
++		}
++	}
++
+ 	// do chams.
+ 	if( g_chams.DrawModel( ctx, state, info, bone ) ) {
+ 		g_hooks.m_model_render.GetOldMethod< Hooks::DrawModelExecute_t >( IVModelRender::DRAWMODELEXECUTE )( this, ctx, state, info, bone );
+ 	}
+ 
+-	// disable material force for next call.
+-	//g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++	if( material ) {
++		g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++		material->SetFlag( MATERIAL_VAR_ZNEARER, old_z_nearer );
++		material->SetFlag( MATERIAL_VAR_NOFOG, old_no_fog );
++		material->SetFlag( MATERIAL_VAR_IGNOREZ, old_ignore_z );
++		g_csgo.m_render_view->SetColorModulation( previous_color );
++		g_csgo.m_render_view->SetBlend( previous_blend );
++	}
+ }
+\ No newline at end of file
+diff --git a/shots.cpp b/shots.cpp
+index 84a8738..ab0dd05 100644
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -177,7 +177,7 @@ void Shots::OnImpact( IGameEvent *evt ) {
+ 		if ( mode == Resolver::Modes::RESOLVE_BODY )
+ 			++data->m_body_index;
+ 
+-		else if ( mode == Resolver::Modes::RESOLVE_STAND )
++		else if ( mode == Resolver::Modes::RESOLVE_STAND || mode == Resolver::Modes::RESOLVE_STAND1 )
+ 			++data->m_stand_index;
+ 
+ 		else if ( mode == Resolver::Modes::RESOLVE_STAND2 )
+@@ -316,7 +316,7 @@ void Shots::OnHurt( IGameEvent *evt ) {
+ 	if ( mode == Resolver::Modes::RESOLVE_BODY && data->m_body_index > 0 )
+ 		--data->m_body_index;
+ 
+-	else if ( mode == Resolver::Modes::RESOLVE_STAND && data->m_stand_index > 0 )
++	else if ( ( mode == Resolver::Modes::RESOLVE_STAND || mode == Resolver::Modes::RESOLVE_STAND1 ) && data->m_stand_index > 0 )
+ 		--data->m_stand_index;
+ 
+ 	else if ( mode == Resolver::Modes::RESOLVE_STAND2 && data->m_stand_index2 > 0 )
+@@ -327,6 +327,7 @@ void Shots::OnHurt( IGameEvent *evt ) {
+ 
+ 		switch( record->m_mode ) {
+ 		case Resolver::Modes::RESOLVE_STAND:
++		case Resolver::Modes::RESOLVE_STAND1:
+ 			data->m_prefer_stand.clear( );
+ 			data->m_prefer_stand.push_front( record->m_eye_angles.y );
+ 			break;
+diff --git a/studiorender.h b/studiorender.h
+index 8b6aaeb..89b82d1 100644
+--- a/studiorender.h
++++ b/studiorender.h
+@@ -299,6 +299,7 @@ class IVRenderView {
+ public:
+ 	enum indices : size_t {
+ 		SETBLEND           = 4,
++		GETBLEND           = 5,
+ 		SETCOLORMODULATION = 6,
+ 		GETCOLORMODULATION = 7,
+ 		SCENEEND           = 9,
+@@ -309,6 +310,18 @@ public:
+ 		return util::get_method< void( __thiscall* )( void *, float )>( this, SETBLEND )( this, blend );
+ 	}
+ 
++	__forceinline float GetBlend( ) {
++		return util::get_method< float( __thiscall* )( void* ) >( this, GETBLEND )( this );
++	}
++
++	__forceinline void GetColorModulation( float* color ) {
++		util::get_method< void( __thiscall* )( void*, float* ) >( this, GETCOLORMODULATION )( this, color );
++	}
++
++	__forceinline void SetColorModulation( float* color ) {
++		util::get_method< void( __thiscall* )( void*, float* ) >( this, SETCOLORMODULATION )( this, color );
++	}
++
+ 	__forceinline void SetColorModulation( Color col ) {
+ 		float color[] = { ( float )col.r( ) / 255,  ( float )col.g( ) / 255, ( float )col.b( ) / 255,  1.f };
+ 		return util::get_method< void( __thiscall* )( void*, float* ) >( this, SETCOLORMODULATION )( this, color );
+diff --git a/visuals.cpp b/visuals.cpp
+index f2cba9a..053ba8c 100644
+--- a/visuals.cpp
++++ b/visuals.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "feature_helpers.h"
+ 
+ Visuals g_visuals{ };;
+ 
+@@ -241,15 +242,42 @@ void Visuals::think( ) {
+ 		render::rect_filled( x, 0, size, h, colors::black );
+ 	}
+ 
++	feature_helpers::grenade_threat nearest_threat = feature_helpers::grenade_threat::none;
++	float nearest_distance = FLT_MAX;
++	const bool warn = g_menu.main.visual_extras.grenade_warning.get( ) && g_cl.m_local->alive( );
++	const int projectile_id = warn ? g_netvars.GetClientID( HASH( "CBaseCSGrenadeProjectile" ) ) : -1;
++	const int molotov_id = warn ? g_netvars.GetClientID( HASH( "CMolotovProjectile" ) ) : -1;
++	const int inferno_id = warn ? g_netvars.GetClientID( HASH( "CInferno" ) ) : -1;
++
+ 	// draw esp on ents.
+ 	for( int i{ 1 }; i <= g_csgo.m_entlist->GetHighestEntityIndex( ); ++i ) {
+ 		Entity* ent = g_csgo.m_entlist->GetClientEntity( i );
+ 		if( !ent )
+ 			continue;
+ 
++		if( warn && !ent->dormant( ) ) {
++			const int class_id = ent->get_class_id( );
++			const bool projectile = class_id >= 0 && class_id == projectile_id;
++			const bool molotov = class_id >= 0 && class_id == molotov_id;
++			const bool inferno = class_id >= 0 && class_id == inferno_id;
++			const model_t* model = projectile ? ent->GetModel( ) : nullptr;
++			const auto threat = feature_helpers::classify_grenade( projectile, molotov, inferno, model ? model->m_name : nullptr );
++			if( threat != feature_helpers::grenade_threat::none ) {
++				const float distance = ( ent->GetAbsOrigin( ) - g_cl.m_local->GetAbsOrigin( ) ).length_sqr( );
++				if( distance < nearest_distance && feature_helpers::grenade_in_range( threat, distance ) ) {
++					nearest_threat = threat;
++					nearest_distance = distance;
++				}
++			}
++		}
++
+ 		draw( ent );
+ 	}
+ 
++	if( nearest_threat != feature_helpers::grenade_threat::none )
++		render::indicator.string( g_cl.m_width / 2, g_cl.m_height * 3 / 5, colors::red,
++			nearest_threat == feature_helpers::grenade_threat::frag ? XOR( "GRENADE NEAR" ) : XOR( "FIRE NEAR" ), render::ALIGN_CENTER );
++
+ 	// draw everything else.
+ 	SpreadCrosshair( );
+ 	StatusIndicators( );
