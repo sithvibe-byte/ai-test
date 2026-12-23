@@ -1,0 +1,170 @@
+diff --git a/client.cpp b/client.cpp
+index 316adca..e032a16 100644
+--- a/client.cpp
++++ b/client.cpp
+@@ -267,6 +267,7 @@ void Client::DoMove( ) {
+ 
+ 	// run antiaims.
+ 	g_hvh.AntiAim( );
++	g_hvh.UpdateTwist( );
+ }
+ 
+ void Client::EndMove( CUserCmd* cmd ) {
+diff --git a/entity.h b/entity.h
+index cb9cd7b..bf07c15 100644
+--- a/entity.h
++++ b/entity.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstddef>
+ 
+ #define MAX_WEAPONS	48
+ 
+@@ -445,16 +446,29 @@ public:
+ 	PAD(0x40);				// 0x00A8
+ 	float   m_speed;			// 0x00EC
+ 	float   m_fall_velocity;    // 0x00F0
+-	PAD(0x14);				// 0x00F0
++	float   m_run_fraction;     // 0x00F4
++	float   m_walk_fraction;    // 0x00F8
++	float   m_crouch_fraction;  // 0x00FC
++	PAD(0x8);                   // 0x0100
+ 	bool    m_ground;			// 0x0108
+ 	bool    m_land;             // 0x0109
+ 	PAD(0x2);					// 0x010A 
+-	PAD(0x21C);				// 0x010C
++	PAD(0x10);                  // 0x010C
++	float   m_walk_run_transition; // 0x011C
++	PAD(0x208);                 // 0x0120
+ 	bool    m_dip_air;			// 0x0328
+-	PAD(0x12);				// 0x0329
++	PAD(0x7);                   // 0x0329
++	float   m_aim_yaw_min;      // 0x0330
++	float   m_aim_yaw_max;      // 0x0334
++	PAD(0x4);                   // 0x0338
+ 	float   m_min_pitch;        // 0x033C
+ 	PAD(0x4);					// 0x0340
+ }; // size: 0x344
++static_assert( offsetof( CCSGOPlayerAnimState, m_walk_fraction ) == 0xF8, "2018 walk fraction offset" );
++static_assert( offsetof( CCSGOPlayerAnimState, m_walk_run_transition ) == 0x11C, "2018 transition offset" );
++static_assert( offsetof( CCSGOPlayerAnimState, m_aim_yaw_min ) == 0x330, "2018 yaw minimum offset" );
++static_assert( offsetof( CCSGOPlayerAnimState, m_aim_yaw_max ) == 0x334, "2018 yaw maximum offset" );
++static_assert( sizeof( CCSGOPlayerAnimState ) == 0x344, "2018 animation state size" );
+ 
+ class CStudioHdr {
+ public:
+diff --git a/hvh.cpp b/hvh.cpp
+index c90b98e..ce4a92f 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -604,6 +604,24 @@ void HVH::DoFakeAntiAim( ) {
+ 	math::NormalizeAngle( g_cl.m_cmd->m_view_angles.y );
+ }
+ 
++void HVH::UpdateTwist( ) {
++	if( !g_menu.main.antiaim.enable.get( ) || !g_menu.main.twist.moving_twist.get( ) ||
++		!g_cl.m_processing || !g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals ) {
++		m_twist.valid = false;
++		return;
++	}
++
++	CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
++	if( !state ) {
++		m_twist.valid = false;
++		return;
++	}
++	twist_math::sample input{ g_cl.m_cmd->m_view_angles.y, g_cl.m_local->m_flLowerBodyYawTarget( ), state->m_goal_feet_yaw,
++		state->m_walk_fraction, state->m_crouch_fraction, state->m_walk_run_transition, state->m_dip_cycle,
++		state->m_aim_yaw_min, state->m_aim_yaw_max, state->m_speed, g_csgo.m_globals->m_interval, state->m_ground };
++	twist_math::advance( m_twist, g_cl.m_cmd->m_command_number, g_cl.m_local, g_cl.m_local->m_flSpawnTime( ), input );
++}
++
+ void HVH::AntiAim( ) {
+ 	bool attack, attack2;
+ 
+@@ -710,6 +728,20 @@ void HVH::AntiAim( ) {
+ 
+ 	// no fake, just run real.
+ 	else DoRealAntiAim( );
++
++	if( g_menu.main.twist.moving_twist.get( ) && m_mode == AntiAimMode::WALK && !g_cl.m_lag ) {
++		const int command = g_cl.m_cmd->m_command_number;
++		const float spawn = g_cl.m_local->m_flSpawnTime( );
++		float yaw{};
++		bool selected = twist_math::replay_choice( m_twist, command, g_cl.m_local, spawn, yaw );
++		if( !selected && twist_math::previous_command( m_twist, command, g_cl.m_local, spawn ) &&
++			twist_math::select_yaw( g_cl.m_cmd->m_view_angles.y, g_cl.m_abs_yaw, m_twist.prediction, yaw ) ) {
++			twist_math::remember_choice( m_twist, command, yaw );
++			selected = true;
++		}
++		if( selected )
++			g_cl.m_cmd->m_view_angles.y = yaw;
++	}
+ }
+ 
+ void HVH::SendPacket( ) {
+diff --git a/hvh.h b/hvh.h
+index 6fd243a..3cfb960 100644
+--- a/hvh.h
++++ b/hvh.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "twist_math.h"
+ 
+ class AdaptiveAngle {
+ public:
+@@ -49,6 +50,8 @@ public:
+ 	float  m_auto_last;
+ 	float  m_view;
+ 
++	twist_math::tracker m_twist{};
++
+ public:
+ 	void IdealPitch( );
+ 	void AntiAimPitch( );
+@@ -58,6 +61,7 @@ public:
+ 	void DoRealAntiAim( );
+ 	void DoFakeAntiAim( );
+ 	void AntiAim( );
++	void UpdateTwist( );
+ 	void SendPacket( );
+ };
+ 
+diff --git a/menu.h b/menu.h
+index 0f22fc7..6798fb5 100644
+--- a/menu.h
++++ b/menu.h
+@@ -2104,11 +2104,23 @@ public:
+  }
+ };
+ 
++class TwistTab : public Tab {
++public:
++	Checkbox moving_twist;
++
++	void init( ) {
++		SetTitle( XOR( "twist" ) );
++		moving_twist.setup( XOR( "moving twist (experimental)" ), XOR( "moving_twist" ) );
++		RegisterElement( &moving_twist );
++	}
++};
++
+ class MainForm : public Form {
+ public:
+ 	// aimbot.
+ 	AimbotTab    aimbot;
+ 	AntiAimTab   antiaim;
++	TwistTab     twist;
+ 
+ 	// visuals.
+ 	PlayersTab	 players;
+@@ -2133,6 +2145,9 @@ public:
+ 		RegisterTab( &antiaim );
+ 		antiaim.init( );
+ 
++		RegisterTab( &twist );
++		twist.init( );
++
+ 		// visuals.
+ 		RegisterTab( &players );
+ 		players.init( );

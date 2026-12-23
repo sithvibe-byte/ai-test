@@ -1,0 +1,679 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index a555322..38ae7c6 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "hitchance_math.h"
+ 
+ Aimbot g_aimbot{ };;
+ 
+@@ -668,13 +669,16 @@ void Aimbot::find( ) {
+ }
+ 
+ bool Aimbot::CheckHitchance( Player *player, const ang_t &angle ) {
+-	constexpr float HITCHANCE_MAX = 100.f;
+-	constexpr int   SEED_MAX = 255;
++	constexpr unsigned SEED_COUNT = hitchance_math::seed_count;
+ 
+ 	vec3_t     start{ g_cl.m_shoot_pos }, end, fwd, right, up, dir, wep_spread;
+ 	float      inaccuracy, spread;
+ 	CGameTrace tr;
+-	size_t     total_hits{ }, needed_hits{ ( size_t )std::ceil( ( g_menu.main.aimbot.hitchance_amount.get( ) * SEED_MAX ) / HITCHANCE_MAX ) };
++	unsigned total_hits{}, needed_hits{ hitchance_math::required_hits( g_menu.main.aimbot.hitchance_amount.get( ) ) };
++	if( needed_hits == 0 )
++		return true;
++	if( needed_hits > SEED_COUNT )
++		return false;
+ 
+ 	// get needed directional vectors.
+ 	math::AngleVectors( angle, &fwd, &right, &up );
+@@ -684,7 +688,7 @@ bool Aimbot::CheckHitchance( Player *player, const ang_t &angle ) {
+ 	spread = g_cl.m_weapon->GetSpread( );
+ 
+ 	// iterate all possible seeds.
+-	for ( int i{ 0 }; i <= SEED_MAX; i++ ) {
++	for ( unsigned i{ 0 }; i < SEED_COUNT; i++ ) {
+ 		// get spread.
+ 		wep_spread = g_cl.m_weapon->CalculateSpread( i, inaccuracy, spread );
+ 
+@@ -706,7 +710,7 @@ bool Aimbot::CheckHitchance( Player *player, const ang_t &angle ) {
+ 			return true;
+ 
+ 		// we cant make it anymore.
+-		if ( ( SEED_MAX - i + total_hits ) < needed_hits )
++		if ( !hitchance_math::can_still_pass( total_hits, i + 1, needed_hits ) )
+ 			return false;
+ 	}
+ 
+diff --git a/callbacks.cpp b/callbacks.cpp
+index 5c79030..fca6263 100644
+--- a/callbacks.cpp
++++ b/callbacks.cpp
+@@ -535,4 +535,22 @@ bool callbacks::KNIFE_SHADOW_DAGGERS( ) {
+ 		return false;
+ 
+ 	return g_cl.m_weapon_id == Weapons_t::KNIFE_SHADOW_DAGGERS;
+-}
+\ No newline at end of file
++}
++bool callbacks::NeverShow( ) { return false; }
++bool callbacks::EspHealthSelected( ) { return g_menu.main.players.esp_features.get( visual_options::index( visual_options::health, false ) ) || g_menu.main.players.esp_features.get( visual_options::index( visual_options::health, true ) ); }
++bool callbacks::EspColor0( ) { return g_menu.main.players.esp_color_target.get( ) == 0; }
++bool callbacks::EspColor1( ) { return g_menu.main.players.esp_color_target.get( ) == 1; }
++bool callbacks::EspColor2( ) { return g_menu.main.players.esp_color_target.get( ) == 2; }
++bool callbacks::EspColor3( ) { return g_menu.main.players.esp_color_target.get( ) == 3; }
++bool callbacks::EspColor4( ) { return g_menu.main.players.esp_color_target.get( ) == 4; }
++bool callbacks::EspColor5( ) { return g_menu.main.players.esp_color_target.get( ) == 5; }
++bool callbacks::EspColor6( ) { return g_menu.main.players.esp_color_target.get( ) == 6; }
++bool callbacks::EspColor7( ) { return g_menu.main.players.esp_color_target.get( ) == 7; }
++bool callbacks::EspColor8( ) { return g_menu.main.players.esp_color_target.get( ) == 8; }
++bool callbacks::EspColor9( ) { return g_menu.main.players.esp_color_target.get( ) == 9; }
++bool callbacks::EspColor10( ) { return g_menu.main.players.esp_color_target.get( ) == 10; }
++bool callbacks::EspColor11( ) { return g_menu.main.players.esp_color_target.get( ) == 11; }
++bool callbacks::VisualGroup0( ) { return g_menu.main.players.visual_group.get( ) == 0; }
++bool callbacks::VisualGroup1( ) { return g_menu.main.players.visual_group.get( ) == 1; }
++bool callbacks::VisualGroup2( ) { return g_menu.main.players.visual_group.get( ) == 2; }
++bool callbacks::VisualGroup3( ) { return g_menu.main.players.visual_group.get( ) == 3; }
+diff --git a/callbacks.h b/callbacks.h
+index a235000..2e04f43 100644
+--- a/callbacks.h
++++ b/callbacks.h
+@@ -1,6 +1,25 @@
+ #pragma once
+ 
+ namespace callbacks {
++	bool NeverShow( );
++	bool EspHealthSelected( );
++	bool EspColor0( );
++	bool EspColor1( );
++	bool EspColor2( );
++	bool EspColor3( );
++	bool EspColor4( );
++	bool EspColor5( );
++	bool EspColor6( );
++	bool EspColor7( );
++	bool EspColor8( );
++	bool EspColor9( );
++	bool EspColor10( );
++	bool EspColor11( );
++	bool VisualGroup0( );
++	bool VisualGroup1( );
++	bool VisualGroup2( );
++	bool VisualGroup3( );
++
+ 	void SkinUpdate( );
+ 	void ForceFullUpdate( );
+ 	void ToggleThirdPerson( );
+diff --git a/chams.cpp b/chams.cpp
+index 48dd9fb..3b3480a 100644
+--- a/chams.cpp
++++ b/chams.cpp
+@@ -95,11 +95,11 @@ bool Chams::OverridePlayer( int index ) {
+ 	bool enemy = g_cl.m_local && player->enemy( g_cl.m_local );
+ 
+ 	// we have chams on enemies.
+-	if( enemy && g_menu.main.players.chams_enemy.get( 0 ) )
++	if( enemy && ( g_menu.main.players.chams_enemy.get( 0 ) || g_menu.main.players.chams_enemy.get( 1 ) ) )
+ 		return true;
+ 
+ 	// we have chams on friendly.
+-	else if( !enemy && g_menu.main.players.chams_friendly.get( 0 ) )
++	else if( !enemy && ( g_menu.main.players.chams_friendly.get( 0 ) || g_menu.main.players.chams_friendly.get( 1 ) ) )
+ 		return true;
+ 
+ 	return false;
+@@ -300,33 +300,39 @@ void Chams::RenderPlayer( Player* player ) {
+ 		RenderHistoryChams( player->index( ) );
+ 	}
+ 
+-	if( enemy && g_menu.main.players.chams_enemy.get( 0 ) ) {
++	if( enemy && ( g_menu.main.players.chams_enemy.get( 0 ) || g_menu.main.players.chams_enemy.get( 1 ) ) ) {
++		IMaterial* material = g_menu.main.players.chams_enemy_material.get( ) == 1 ? debugdrawflat : debugambientcube;
+ 		if( g_menu.main.players.chams_enemy.get( 1 ) ) {
+-
+ 			SetAlpha( g_menu.main.players.chams_enemy_blend.get( ) / 100.f );
+-			SetupMaterial( debugambientcube, g_menu.main.players.chams_enemy_invis.get( ), true );
+-
++			SetupMaterial( material, g_menu.main.players.chams_enemy_invis.get( ), true );
+ 			player->DrawModel( );
+ 		}
+-
+-		SetAlpha( g_menu.main.players.chams_enemy_blend.get( ) / 100.f );
+-		SetupMaterial( debugambientcube, g_menu.main.players.chams_enemy_vis.get( ), false );
+-
++		if( g_menu.main.players.chams_enemy.get( 0 ) ) {
++			SetAlpha( g_menu.main.players.chams_enemy_blend.get( ) / 100.f );
++			SetupMaterial( material, g_menu.main.players.chams_enemy_vis.get( ), false );
++		}
++		else {
++			g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++			SetColor( colors::white );
++			SetAlpha( 1.f );
++		}
+ 		player->DrawModel( );
+ 	}
+-
+-	else if( !enemy && g_menu.main.players.chams_friendly.get( 0 ) ) {
++	else if( !enemy && ( g_menu.main.players.chams_friendly.get( 0 ) || g_menu.main.players.chams_friendly.get( 1 ) ) ) {
+ 		if( g_menu.main.players.chams_friendly.get( 1 ) ) {
+-
+ 			SetAlpha( g_menu.main.players.chams_friendly_blend.get( ) / 100.f );
+ 			SetupMaterial( debugambientcube, g_menu.main.players.chams_friendly_invis.get( ), true );
+-
+ 			player->DrawModel( );
+ 		}
+-
+-		SetAlpha( g_menu.main.players.chams_friendly_blend.get( ) / 100.f );
+-		SetupMaterial( debugambientcube, g_menu.main.players.chams_friendly_vis.get( ), false );
+-
++		if( g_menu.main.players.chams_friendly.get( 0 ) ) {
++			SetAlpha( g_menu.main.players.chams_friendly_blend.get( ) / 100.f );
++			SetupMaterial( debugambientcube, g_menu.main.players.chams_friendly_vis.get( ), false );
++		}
++		else {
++			g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++			SetColor( colors::white );
++			SetAlpha( 1.f );
++		}
+ 		player->DrawModel( );
+ 	}
+ 
+diff --git a/config.cpp b/config.cpp
+index 7972dc1..b005bb5 100644
+--- a/config.cpp
++++ b/config.cpp
+@@ -210,6 +210,25 @@ void Config::load( const Form* form, const std::string& name ) {
+ 			}
+ 		}
+ 	}
++
++	// Import pre-selector player configurations after all legacy elements are loaded.
++	if( form == &g_menu.main ) {
++		auto tab = config.find( XOR( "players" ) );
++		if( tab != config.end( ) && tab->is_object( ) && tab->find( XOR( "esp_features" ) ) == tab->end( ) ) {
++			auto& players = g_menu.main.players;
++			auto bits = []( MultiDropdown& item ) -> unsigned {
++				return ( item.get( 0 ) ? 1u : 0u ) | ( item.get( 1 ) ? 2u : 0u );
++			};
++			const auto mask = visual_options::legacy_mask( bits( players.skeleton ), bits( players.box ), bits( players.name ),
++				bits( players.health ), bits( players.weapon ), static_cast< unsigned >( players.weapon_mode.get( ) ) );
++			players.esp_features.clear( );
++			for( size_t i{}; i < visual_options::count * 2; ++i )
++				if( mask & ( 1u << i ) )
++					players.esp_features.select( i );
++			players.name_friendly_color.set( players.name_color.get( ) );
++			players.health_gradient.set( true );
++		}
++	}
+ }
+ 
+ void Config::save( const Form* form, const std::string& name ) {
+diff --git a/hvh.cpp b/hvh.cpp
+index ce4a92f..85c2872 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -459,6 +459,12 @@ void HVH::DoRealAntiAim( ) {
+ 				case 4:
+ 					g_cl.m_cmd->m_view_angles.y += 90.f;
+ 					break;
++				case 5:
++					g_cl.m_cmd->m_view_angles.y += anti_aim_options::alternating_offset( g_cl.m_cmd->m_command_number, std::fabs( g_menu.main.twist.lby_offset.get( ) ), 1.f, 180.f );
++					break;
++				case 6:
++					g_cl.m_cmd->m_view_angles.y += anti_aim_options::custom_offset( g_menu.main.twist.lby_offset.get( ) );
++					break;
+ 				}
+ 			}
+ 
+@@ -479,6 +485,12 @@ void HVH::DoRealAntiAim( ) {
+ 				case 3:
+ 					g_cl.m_cmd->m_view_angles.y += 180.f;
+ 					break;
++				case 4:
++					g_cl.m_cmd->m_view_angles.y += anti_aim_options::alternating_offset( g_cl.m_cmd->m_command_number, std::fabs( g_menu.main.twist.lby_offset.get( ) ), 1.f, 180.f );
++					break;
++				case 5:
++					g_cl.m_cmd->m_view_angles.y += anti_aim_options::custom_offset( g_menu.main.twist.lby_offset.get( ) );
++					break;
+ 				}
+ 			}
+ 		}
+@@ -742,6 +754,13 @@ void HVH::AntiAim( ) {
+ 		if( selected )
+ 			g_cl.m_cmd->m_view_angles.y = yaw;
+ 	}
++
++	// Force a bounded real-yaw oscillation while the configured key is held.
++	const int key = g_menu.main.twist.force_distortion.get( );
++	const bool real_command = !g_menu.main.antiaim.fake_yaw.get( ) || !*g_cl.m_packet || !*g_cl.m_final_packet;
++	if( m_yaw > 0 && real_command && key > 0 && key <= 0xfe && g_input.GetKeyState( key ) )
++		g_cl.m_cmd->m_view_angles.y += anti_aim_options::alternating_offset( g_cl.m_cmd->m_command_number,
++			g_menu.main.twist.distortion_amount.get( ), g_menu.main.twist.distortion_period.get( ), 90.f );
+ }
+ 
+ void HVH::SendPacket( ) {
+diff --git a/menu.h b/menu.h
+index 6798fb5..14d90a6 100644
+--- a/menu.h
++++ b/menu.h
+@@ -1,3 +1,6 @@
++#include "visual_options.h"
++#include "anti_aim_options.h"
++
+ #pragma once
+ 
+ class AimbotTab : public Tab {
+@@ -259,7 +262,7 @@ public:
+ 		dir_lock.AddShowCallback( callbacks::HasStandYaw );
+ 		RegisterElement( &dir_lock );
+ 
+-		body_fake_stand.setup( XOR( "fake body" ), XOR( "body_fake_stnd" ), { XOR( "off" ), XOR( "left" ), XOR( "right" ), XOR( "opposite" ), XOR( "z" ) } );
++		body_fake_stand.setup( XOR( "fake body" ), XOR( "body_fake_stnd" ), { XOR( "off" ), XOR( "left" ), XOR( "right" ), XOR( "opposite" ), XOR( "z" ), XOR( "jitter" ), XOR( "custom" ) } );
+ 		body_fake_stand.AddShowCallback( callbacks::IsAntiAimModeStand );
+ 		body_fake_stand.AddShowCallback( callbacks::HasStandYaw );
+ 		RegisterElement( &body_fake_stand );
+@@ -366,7 +369,7 @@ public:
+ 		base_angle_air.AddShowCallback( callbacks::AirHasYaw );
+ 		RegisterElement( &base_angle_air );
+ 
+-		body_fake_air.setup( XOR( "fake body" ), XOR( "body_fake_air" ), { XOR( "off" ), XOR( "left" ), XOR( "right" ), XOR( "opposite" ) } );
++		body_fake_air.setup( XOR( "fake body" ), XOR( "body_fake_air" ), { XOR( "off" ), XOR( "left" ), XOR( "right" ), XOR( "opposite" ), XOR( "jitter" ), XOR( "custom" ) } );
+ 		body_fake_air.AddShowCallback( callbacks::IsAntiAimModeAir );
+ 		body_fake_air.AddShowCallback( callbacks::AirHasYaw );
+ 		RegisterElement( &body_fake_air );
+@@ -403,6 +406,18 @@ public:
+ 
+ class PlayersTab : public Tab {
+ public:
++	MultiDropdown esp_features;
++	Dropdown esp_color_target;
++	Dropdown visual_group;
++	Dropdown chams_enemy_material;
++	Checkbox health_gradient;
++	Colorpicker name_friendly_color;
++	Colorpicker health_enemy_color;
++	Colorpicker health_friendly_color;
++	Colorpicker weapon_text_enemy_color;
++	Colorpicker weapon_text_friendly_color;
++	Colorpicker weapon_icon_enemy_color;
++	Colorpicker weapon_icon_friendly_color;
+ 	MultiDropdown box;
+ 	Colorpicker   box_enemy;
+ 	Colorpicker   box_friendly;
+@@ -449,124 +464,147 @@ public:
+ public:
+ 	void init( ) {
+ 		SetTitle( XOR( "players" ) );
+-
+-		box.setup( XOR( "boxes" ), XOR( "box" ), { XOR( "enemy" ), XOR( "friendly" ) } );
+-		RegisterElement( &box );
+-
+-		box_enemy.setup( XOR( "box enemy color" ), XOR( "box_enemy" ), { 150, 200, 60 } );
++		esp_features.setup( XOR( "ESP options" ), XOR( "esp_features" ), { XOR( "skeleton enemy" ), XOR( "skeleton friendly" ), XOR( "box enemy" ), XOR( "box friendly" ), XOR( "name enemy" ), XOR( "name friendly" ), XOR( "health enemy" ), XOR( "health friendly" ), XOR( "weapon text enemy" ), XOR( "weapon text friendly" ), XOR( "weapon icon enemy" ), XOR( "weapon icon friendly" ) } );
++		RegisterElement( &esp_features );
++		esp_color_target.setup( XOR( "ESP color" ), XOR( "esp_color_target" ), { XOR( "skeleton enemy" ), XOR( "skeleton friendly" ), XOR( "box enemy" ), XOR( "box friendly" ), XOR( "name enemy" ), XOR( "name friendly" ), XOR( "health enemy" ), XOR( "health friendly" ), XOR( "weapon text enemy" ), XOR( "weapon text friendly" ), XOR( "weapon icon enemy" ), XOR( "weapon icon friendly" ) } );
++		RegisterElement( &esp_color_target );
++		skeleton_enemy.setup( XOR( "color" ), XOR( "skeleton_enemy" ), { 255, 255, 255 } );
++		skeleton_enemy.AddShowCallback( callbacks::EspColor0 );
++		RegisterElement( &skeleton_enemy );
++		skeleton_friendly.setup( XOR( "color" ), XOR( "skeleton_friendly" ), { 255, 255, 255 } );
++		skeleton_friendly.AddShowCallback( callbacks::EspColor1 );
++		RegisterElement( &skeleton_friendly );
++		box_enemy.setup( XOR( "color" ), XOR( "box_enemy" ), { 150, 200, 60 } );
++		box_enemy.AddShowCallback( callbacks::EspColor2 );
+ 		RegisterElement( &box_enemy );
+-
+-		box_friendly.setup( XOR( "box friendly color" ), XOR( "box_friendly" ), { 255, 200, 0 } );
++		box_friendly.setup( XOR( "color" ), XOR( "box_friendly" ), { 255, 200, 0 } );
++		box_friendly.AddShowCallback( callbacks::EspColor3 );
+ 		RegisterElement( &box_friendly );
+-
+-		dormant.setup( XOR( "dormant enemies" ), XOR( "dormant" ) );
+-		RegisterElement( &dormant );
+-
+-		offscreen.setup( XOR( "enemy offscreen esp" ), XOR( "offscreen" ) );
+-		RegisterElement( &offscreen );
+-
+-		offscreen_color.setup( XOR( "offscreen esp color" ), XOR( "offscreen_color" ), colors::white );
+-		RegisterElement( &offscreen_color );
+-
++		name_color.setup( XOR( "color" ), XOR( "name_color" ), { 255, 255, 255 } );
++		name_color.AddShowCallback( callbacks::EspColor4 );
++		RegisterElement( &name_color );
++		name_friendly_color.setup( XOR( "color" ), XOR( "name_friendly_color" ), { 255, 255, 255 } );
++		name_friendly_color.AddShowCallback( callbacks::EspColor5 );
++		RegisterElement( &name_friendly_color );
++		health_enemy_color.setup( XOR( "color" ), XOR( "health_enemy_color" ), { 0, 255, 0 } );
++		health_enemy_color.AddShowCallback( callbacks::EspColor6 );
++		RegisterElement( &health_enemy_color );
++		health_friendly_color.setup( XOR( "color" ), XOR( "health_friendly_color" ), { 0, 255, 0 } );
++		health_friendly_color.AddShowCallback( callbacks::EspColor7 );
++		RegisterElement( &health_friendly_color );
++		weapon_text_enemy_color.setup( XOR( "color" ), XOR( "weapon_text_enemy_color" ), { 255, 255, 255 } );
++		weapon_text_enemy_color.AddShowCallback( callbacks::EspColor8 );
++		RegisterElement( &weapon_text_enemy_color );
++		weapon_text_friendly_color.setup( XOR( "color" ), XOR( "weapon_text_friendly_color" ), { 255, 255, 255 } );
++		weapon_text_friendly_color.AddShowCallback( callbacks::EspColor9 );
++		RegisterElement( &weapon_text_friendly_color );
++		weapon_icon_enemy_color.setup( XOR( "color" ), XOR( "weapon_icon_enemy_color" ), { 255, 255, 255 } );
++		weapon_icon_enemy_color.AddShowCallback( callbacks::EspColor10 );
++		RegisterElement( &weapon_icon_enemy_color );
++		weapon_icon_friendly_color.setup( XOR( "color" ), XOR( "weapon_icon_friendly_color" ), { 255, 255, 255 } );
++		weapon_icon_friendly_color.AddShowCallback( callbacks::EspColor11 );
++		RegisterElement( &weapon_icon_friendly_color );
++		health_gradient.setup( XOR( "health gradient" ), XOR( "health_gradient" ) );
++		health_gradient.AddShowCallback( callbacks::EspHealthSelected );
++		RegisterElement( &health_gradient );
++		box.setup( XOR( "boxes" ), XOR( "box" ), { XOR( "enemy" ), XOR( "friendly" ) } );
++		box.AddShowCallback( callbacks::NeverShow );
++		RegisterElement( &box );
+ 		name.setup( XOR( "name" ), XOR( "name" ), { XOR( "enemy" ), XOR( "friendly" ) } );
++		name.AddShowCallback( callbacks::NeverShow );
+ 		RegisterElement( &name );
+-
+-		name_color.setup( XOR( "name color" ), XOR( "name_color" ), colors::white );
+-		RegisterElement( &name_color );
+-
+ 		health.setup( XOR( "health" ), XOR( "health" ), { XOR( "enemy" ), XOR( "friendly" ) } );
++		health.AddShowCallback( callbacks::NeverShow );
+ 		RegisterElement( &health );
+-
+-		flags_enemy.setup( XOR( "flags enemy" ), XOR( "flags_enemy" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ) } );
+-		RegisterElement( &flags_enemy );
+-
+-		flags_friendly.setup( XOR( "flags friendly" ), XOR( "flags_friendly" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ) } );
+-		RegisterElement( &flags_friendly );
+-
+ 		weapon.setup( XOR( "weapon" ), XOR( "weapon" ), { XOR( "enemy" ), XOR( "friendly" ) } );
++		weapon.AddShowCallback( callbacks::NeverShow );
+ 		RegisterElement( &weapon );
+-
++		skeleton.setup( XOR( "skeleton" ), XOR( "skeleton" ), { XOR( "enemy" ), XOR( "friendly" ) } );
++		skeleton.AddShowCallback( callbacks::NeverShow );
++		RegisterElement( &skeleton );
+ 		weapon_mode.setup( "", XOR( "weapon_mode" ), { XOR( "text" ), XOR( "icon" ) }, false );
++		weapon_mode.AddShowCallback( callbacks::NeverShow );
+ 		RegisterElement( &weapon_mode );
+-
++		dormant.setup( XOR( "dormant enemies" ), XOR( "dormant" ) );
++		RegisterElement( &dormant );
++		offscreen.setup( XOR( "enemy offscreen ESP" ), XOR( "offscreen" ) );
++		RegisterElement( &offscreen );
++		offscreen_color.setup( XOR( "enemy offscreen ESP color" ), XOR( "offscreen_color" ), { 255, 255, 255 } );
++		RegisterElement( &offscreen_color );
+ 		ammo.setup( XOR( "ammo" ), XOR( "ammo" ) );
+ 		RegisterElement( &ammo );
+-
+-		ammo_color.setup( XOR( "color" ), XOR( "ammo_color" ), colors::burgundy );
+-		RegisterElement( &ammo_color );	
+-		
+-		lby_update.setup( XOR( "lby update" ), XOR( "lby_update" ) );
++		ammo_color.setup( XOR( "ammo color" ), XOR( "ammo_color" ), colors::burgundy );
++		RegisterElement( &ammo_color );
++		lby_update.setup( XOR( "LBY update" ), XOR( "lby_update" ) );
+ 		RegisterElement( &lby_update );
+-
+-		lby_update_color.setup( XOR( "color" ), XOR( "lby_update_color" ), colors::orange );
++		lby_update_color.setup( XOR( "LBY update color" ), XOR( "lby_update_color" ), colors::orange );
+ 		RegisterElement( &lby_update_color );
+-
+-		// col2.
+-		skeleton.setup( XOR( "skeleton" ), XOR( "skeleton" ), { XOR( "enemy" ), XOR( "friendly" ) } );
+-		RegisterElement( &skeleton, 1 );
+-
+-		skeleton_enemy.setup( XOR( "enemy color" ), XOR( "skeleton_enemy" ), { 255, 255, 255 } );
+-		RegisterElement( &skeleton_enemy, 1 );
+-
+-		skeleton_friendly.setup( XOR( "friendly color" ), XOR( "skeleton_friendly" ), { 255, 255, 255 } );
+-		RegisterElement( &skeleton_friendly, 1 );
+-
+-		glow.setup( XOR( "glow" ), XOR( "glow" ), { XOR( "enemy" ), XOR( "friendly" ) } );
+-		RegisterElement( &glow, 1 );
+-
+-		glow_enemy.setup( XOR( "enemy color" ), XOR( "glow_enemy" ), { 150, 200, 60 } );
+-		RegisterElement( &glow_enemy, 1 );
+-
+-		glow_friendly.setup( XOR( "friendly color" ), XOR( "glow_friendly" ), { 150, 200, 60 } );
+-		RegisterElement( &glow_friendly, 1 );
+-
+-		glow_blend.setup( "", XOR( "glow_blend" ), 10.f, 100.f, false, 0, 60.f, 1.f, XOR( L"%" ) );
+-		RegisterElement( &glow_blend, 1 );
+-
+-		chams_enemy.setup( XOR( "chams enemy" ), XOR( "chams_enemy" ), { XOR( "visible" ), XOR( "invisible" ) } );
++		flags_enemy.setup( XOR( "flags enemy" ), XOR( "flags_enemy" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ) } );
++		RegisterElement( &flags_enemy );
++		flags_friendly.setup( XOR( "flags friendly" ), XOR( "flags_friendly" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ) } );
++		RegisterElement( &flags_friendly );
++		visual_group.setup( XOR( "visual settings" ), XOR( "visual_group" ), { XOR( "enemy chams" ), XOR( "friendly chams" ), XOR( "self chams" ), XOR( "glow" ) } );
++		RegisterElement( &visual_group, 1 );
++		chams_enemy.setup( XOR( "enemy chams" ), XOR( "chams_enemy" ), { XOR( "visible" ), XOR( "invisible" ) } );
++		chams_enemy.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy, 1 );
+-
+-		chams_enemy_vis.setup( XOR( "color visible" ), XOR( "chams_enemy_vis" ), { 150, 200, 60 } );
++		chams_enemy_material.setup( XOR( "material" ), XOR( "chams_enemy_material" ), { XOR( "shaded" ), XOR( "flat" ) } );
++		chams_enemy_material.AddShowCallback( callbacks::VisualGroup0 );
++		RegisterElement( &chams_enemy_material, 1 );
++		chams_enemy_vis.setup( XOR( "visible color" ), XOR( "chams_enemy_vis" ), { 150, 200, 60 } );
++		chams_enemy_vis.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_vis, 1 );
+-
+-		chams_enemy_invis.setup( XOR( "color invisible" ), XOR( "chams_enemy_invis" ), { 60, 180, 225 } );
++		chams_enemy_invis.setup( XOR( "invisible color" ), XOR( "chams_enemy_invis" ), { 60, 180, 225 } );
++		chams_enemy_invis.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_invis, 1 );
+-
+-		chams_enemy_blend.setup( "", XOR( "chams_enemy_blend" ), 10.f, 100.f, false, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_enemy_blend.setup( XOR( "opacity" ), XOR( "chams_enemy_blend" ), 10.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_enemy_blend.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_blend, 1 );
+-
+-		chams_enemy_history.setup( XOR( "chams history" ), XOR( "chams_history" ) );
++		chams_enemy_history.setup( XOR( "history chams" ), XOR( "chams_history" ) );
++		chams_enemy_history.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_history, 1 );
+-
+-		chams_enemy_history_col.setup( XOR( "color" ), XOR( "chams_history_col" ), { 255, 255, 200 } );
++		chams_enemy_history_col.setup( XOR( "history color" ), XOR( "chams_history_col" ), { 255, 255, 200 } );
++		chams_enemy_history_col.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_history_col, 1 );
+-
+-		chams_enemy_history_blend.setup( "", XOR( "chams_history_blend" ), 10.f, 100.f, false, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_enemy_history_blend.setup( XOR( "history opacity" ), XOR( "chams_history_blend" ), 10.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_enemy_history_blend.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_history_blend, 1 );
+-
+-		chams_friendly.setup( XOR( "chams friendly" ), XOR( "chams_friendly" ), { XOR( "visible" ), XOR( "invisible" ) } );
++		chams_friendly.setup( XOR( "friendly chams" ), XOR( "chams_friendly" ), { XOR( "visible" ), XOR( "invisible" ) } );
++		chams_friendly.AddShowCallback( callbacks::VisualGroup1 );
+ 		RegisterElement( &chams_friendly, 1 );
+-
+-		chams_friendly_vis.setup( XOR( "color visible" ), XOR( "chams_friendly_vis" ), { 255, 200, 0 } );
++		chams_friendly_vis.setup( XOR( "visible color" ), XOR( "chams_friendly_vis" ), { 255, 200, 0 } );
++		chams_friendly_vis.AddShowCallback( callbacks::VisualGroup1 );
+ 		RegisterElement( &chams_friendly_vis, 1 );
+-
+-		chams_friendly_invis.setup( XOR( "color invisible" ), XOR( "chams_friendly_invis" ), { 255, 50, 0 } );
++		chams_friendly_invis.setup( XOR( "invisible color" ), XOR( "chams_friendly_invis" ), { 255, 50, 0 } );
++		chams_friendly_invis.AddShowCallback( callbacks::VisualGroup1 );
+ 		RegisterElement( &chams_friendly_invis, 1 );
+-
+-		chams_friendly_blend.setup( "", XOR( "chams_friendly_blend" ), 10.f, 100.f, false, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_friendly_blend.setup( XOR( "opacity" ), XOR( "chams_friendly_blend" ), 10.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_friendly_blend.AddShowCallback( callbacks::VisualGroup1 );
+ 		RegisterElement( &chams_friendly_blend, 1 );
+-
+-		chams_local.setup( XOR( "chams local" ), XOR( "chams_local" ) );
++		chams_local.setup( XOR( "self chams" ), XOR( "chams_local" ) );
++		chams_local.AddShowCallback( callbacks::VisualGroup2 );
+ 		RegisterElement( &chams_local, 1 );
+-
+ 		chams_local_col.setup( XOR( "color" ), XOR( "chams_local_col" ), { 255, 255, 200 } );
++		chams_local_col.AddShowCallback( callbacks::VisualGroup2 );
+ 		RegisterElement( &chams_local_col, 1 );
+-
+-		chams_local_blend.setup( "", XOR( "chams_local_blend" ), 10.f, 100.f, false, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_local_blend.setup( XOR( "opacity" ), XOR( "chams_local_blend" ), 10.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );
++		chams_local_blend.AddShowCallback( callbacks::VisualGroup2 );
+ 		RegisterElement( &chams_local_blend, 1 );
+-
+ 		chams_local_scope.setup( XOR( "blend when scoped" ), XOR( "chams_local_scope" ) );
++		chams_local_scope.AddShowCallback( callbacks::VisualGroup2 );
+ 		RegisterElement( &chams_local_scope, 1 );
++		glow.setup( XOR( "glow" ), XOR( "glow" ), { XOR( "enemy" ), XOR( "friendly" ) } );
++		glow.AddShowCallback( callbacks::VisualGroup3 );
++		RegisterElement( &glow, 1 );
++		glow_enemy.setup( XOR( "enemy color" ), XOR( "glow_enemy" ), { 150, 200, 60 } );
++		glow_enemy.AddShowCallback( callbacks::VisualGroup3 );
++		RegisterElement( &glow_enemy, 1 );
++		glow_friendly.setup( XOR( "friendly color" ), XOR( "glow_friendly" ), { 150, 200, 60 } );
++		glow_friendly.AddShowCallback( callbacks::VisualGroup3 );
++		RegisterElement( &glow_friendly, 1 );
++		glow_blend.setup( XOR( "opacity" ), XOR( "glow_blend" ), 10.f, 100.f, true, 0, 60.f, 1.f, XOR( L"%" ) );
++		glow_blend.AddShowCallback( callbacks::VisualGroup3 );
++		RegisterElement( &glow_blend, 1 );
+ 	}
+ };
+ 
+@@ -2107,11 +2145,23 @@ public:
+ class TwistTab : public Tab {
+ public:
+ 	Checkbox moving_twist;
++	Keybind force_distortion;
++	Slider distortion_amount;
++	Slider distortion_period;
++	Slider lby_offset;
+ 
+ 	void init( ) {
+ 		SetTitle( XOR( "twist" ) );
+ 		moving_twist.setup( XOR( "moving twist (experimental)" ), XOR( "moving_twist" ) );
+ 		RegisterElement( &moving_twist );
++		force_distortion.setup( XOR( "force distortion (hold)" ), XOR( "force_distortion" ) );
++		RegisterElement( &force_distortion );
++		distortion_amount.setup( XOR( "distortion amount" ), XOR( "distortion_amount" ), 0.f, 90.f, true, 0, 30.f, 1.f, XOR( L" deg" ) );
++		RegisterElement( &distortion_amount );
++		distortion_period.setup( XOR( "distortion period (ticks)" ), XOR( "distortion_period" ), 1.f, 32.f, true, 0, 4.f, 1.f, XOR( L" ticks" ) );
++		RegisterElement( &distortion_period );
++		lby_offset.setup( XOR( "LBY custom / jitter" ), XOR( "lby_offset" ), -180.f, 180.f, true, 0, 110.f, 1.f, XOR( L" deg" ) );
++		RegisterElement( &lby_offset, 1 );
+ 	}
+ };
+ 
+diff --git a/visuals.cpp b/visuals.cpp
+index 053ba8c..9d83a55 100644
+--- a/visuals.cpp
++++ b/visuals.cpp
+@@ -805,19 +805,19 @@ void Visuals::DrawPlayer( Player* player ) {
+ 
+ 	// DebugAimbotPoints( player );
+ 
+-	bool bone_esp = ( enemy && g_menu.main.players.skeleton.get( 0 ) ) || ( !enemy && g_menu.main.players.skeleton.get( 1 ) );
++	bool bone_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::skeleton, !enemy ) );
+ 	if( bone_esp )
+ 		DrawSkeleton( player, alpha );
+ 
+ 	// is box esp enabled for this player.
+-	bool box_esp = ( enemy && g_menu.main.players.box.get( 0 ) ) || ( !enemy && g_menu.main.players.box.get( 1 ) );
++	bool box_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::box, !enemy ) );
+ 
+ 	// render box if specified.
+ 	if( box_esp )
+ 		render::rect_outlined( box.x, box.y, box.w, box.h, color, { 10, 10, 10, low_alpha } );
+ 
+ 	// is name esp enabled for this player.
+-	bool name_esp = ( enemy && g_menu.main.players.name.get( 0 ) ) || ( !enemy && g_menu.main.players.name.get( 1 ) );
++	bool name_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::name, !enemy ) );
+ 
+ 	// draw name.
+ 	if( name_esp ) {
+@@ -825,7 +825,7 @@ void Visuals::DrawPlayer( Player* player ) {
+ 		// the point of this is overflowing unicode compares with hardcoded buffers, good hvh strat
+ 		std::string name{ std::string( info.m_name ).substr( 0, 24 ) };
+ 
+-		Color clr = g_menu.main.players.name_color.get( );
++		Color clr = enemy ? g_menu.main.players.name_color.get( ) : g_menu.main.players.name_friendly_color.get( );
+ 		// override alpha.
+ 		clr.a( ) = low_alpha;
+ 
+@@ -833,7 +833,7 @@ void Visuals::DrawPlayer( Player* player ) {
+ 	}
+ 
+ 	// is health esp enabled for this player.
+-	bool health_esp = ( enemy && g_menu.main.players.health.get( 0 ) ) || ( !enemy && g_menu.main.players.health.get( 1 ) );
++	bool health_esp = g_menu.main.players.esp_features.get( visual_options::index( visual_options::health, !enemy ) );
+ 
+ 	if( health_esp ) {
+ 		int y = box.y + 1;
+@@ -842,9 +842,13 @@ void Visuals::DrawPlayer( Player* player ) {
+ 		// retarded servers that go above 100 hp..
+ 		int hp = std::min( 100, player->m_iHealth( ) );
+ 
+-		// calculate hp bar color.
+-		int r = std::min( ( 510 * ( 100 - hp ) ) / 100, 255 );
+-		int g = std::min( ( 510 * hp ) / 100, 255 );
++		Color health_color = enemy ? g_menu.main.players.health_enemy_color.get( ) : g_menu.main.players.health_friendly_color.get( );
++		if( g_menu.main.players.health_gradient.get( ) ) {
++			health_color.r( ) = std::min( ( 510 * ( 100 - hp ) ) / 100, 255 );
++			health_color.g( ) = std::min( ( 510 * hp ) / 100, 255 );
++			health_color.b( ) = 0;
++		}
++		health_color.a( ) = alpha;
+ 
+ 		// get hp bar height.
+ 		int fill = ( int ) std::round( hp * h / 100.f );
+@@ -853,7 +857,7 @@ void Visuals::DrawPlayer( Player* player ) {
+ 		render::rect_filled( box.x - 6, y - 1, 4, h + 2, { 10, 10, 10, low_alpha } );
+ 
+ 		// render actual bar.
+-		render::rect( box.x - 5, y + h - fill, 2, fill, { r, g, 0, alpha } );
++		render::rect( box.x - 5, y + h - fill, 2, fill, health_color );
+ 
+ 		// if hp is below max, draw a string.
+ 		if( hp < 100 )
+@@ -960,7 +964,9 @@ void Visuals::DrawPlayer( Player* player ) {
+ 		}
+ 
+ 		// draw weapon.
+-		if( ( enemy && g_menu.main.players.weapon.get( 0 ) ) || ( !enemy && g_menu.main.players.weapon.get( 1 ) ) ) {
++		const bool weapon_text = g_menu.main.players.esp_features.get( visual_options::index( visual_options::weapon_text, !enemy ) );
++		const bool weapon_icon = g_menu.main.players.esp_features.get( visual_options::index( visual_options::weapon_icon, !enemy ) );
++		if( weapon_text || weapon_icon ) {
+ 			Weapon* weapon = player->GetActiveWeapon( );
+ 			if( weapon ) {
+ 				WeaponInfo* data = weapon->GetWpnData( );
+@@ -1006,24 +1012,30 @@ void Visuals::DrawPlayer( Player* player ) {
+ 					}
+ 
+ 					// text.
+-					if( g_menu.main.players.weapon_mode.get( ) == 0 ) {
++					if( weapon_text ) {
+ 						// construct std::string instance of localized weapon name.
+ 						std::string name{ weapon->GetLocalizedName( ) };
+ 
+ 						// smallfonts needs upper case.
+ 						std::transform( name.begin( ), name.end( ), name.begin( ), ::toupper );
+ 
+-						render::esp_small.string( box.x + box.w / 2, box.y + box.h + offset, { 255, 255, 255, low_alpha }, name, render::ALIGN_CENTER );
++						Color clr = enemy ? g_menu.main.players.weapon_text_enemy_color.get( ) : g_menu.main.players.weapon_text_friendly_color.get( );
++						clr.a( ) = low_alpha;
++						render::esp_small.string( box.x + box.w / 2, box.y + box.h + offset, clr, name, render::ALIGN_CENTER );
++						if( weapon_icon )
++							offset += render::esp_small.m_size.m_height;
+ 					}
+ 
+ 					// icons.
+-					else if( g_menu.main.players.weapon_mode.get( ) == 1 ) {
++					if( weapon_icon ) {
+ 						// icons are super fat..
+ 						// move them back up.
+ 						offset -= 5;
+ 
+ 						std::string icon = tfm::format( XOR( "%c" ), m_weapon_icons[ weapon->m_iItemDefinitionIndex( ) ] );
+-						render::cs.string( box.x + box.w / 2, box.y + box.h + offset, { 255, 255, 255, low_alpha }, icon, render::ALIGN_CENTER );
++						Color clr = enemy ? g_menu.main.players.weapon_icon_enemy_color.get( ) : g_menu.main.players.weapon_icon_friendly_color.get( );
++						clr.a( ) = low_alpha;
++						render::cs.string( box.x + box.w / 2, box.y + box.h + offset, clr, icon, render::ALIGN_CENTER );
+ 					}
+ 				}
+ 			}

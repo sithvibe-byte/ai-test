@@ -20,8 +20,10 @@ jobs:
           persist-credentials: false
       - name: Test visual and prediction helpers
         run: |
-          g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror tests/feature_helpers_test.cpp -o /tmp/feature-helpers-test
-          /tmp/feature-helpers-test
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test; do
+            g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
+            "/tmp/${test}"
+          done
 
   build:
     needs: unit-tests
@@ -41,7 +43,11 @@ jobs:
           if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
           $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
           $testExe = Join-Path $env:RUNNER_TEMP 'feature-helpers-test.exe'
-          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
+          $twistExe = Join-Path $env:RUNNER_TEMP 'twist-math-test.exe'
+          $visualExe = Join-Path $env:RUNNER_TEMP 'visual-options-test.exe'
+          $antiAimExe = Join-Path $env:RUNNER_TEMP 'anti-aim-options-test.exe'
+          $hitchanceExe = Join-Path $env:RUNNER_TEMP 'hitchance-math-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe
           & cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -56,7 +62,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0002-visuals-and-prediction.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0003-moving-twist.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0004-visual-controls-antiaim.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/hitchance_math.h" upstream/hitchance_math.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/visual_options.h" upstream/visual_options.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/anti_aim_options.h" upstream/anti_aim_options.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/feature_helpers.h" upstream/feature_helpers.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/twist_math.h" upstream/twist_math.h
 
       - name: Build with Visual Studio
         shell: pwsh
