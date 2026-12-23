@@ -1,0 +1,71 @@
+diff --git a/client.cpp b/client.cpp
+index 34114c5..bfd584a 100644
+--- a/client.cpp
++++ b/client.cpp
+@@ -274,6 +274,7 @@ void Client::DoMove( ) {
+ 	// run antiaims.
+ 	g_hvh.AntiAim( );
+ 	g_hvh.ApplyFakeLastMove( );
++    g_hvh.RecordGKLastMove( );
+ 	g_hvh.UpdateTwist( );
+ }
+ 
+diff --git a/hvh.cpp b/hvh.cpp
+index e140291..c5eb5a4 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -778,6 +778,7 @@ void HVH::UpdateTwist( ) {
+ }
+ 
+ void HVH::AntiAim( ) {
++    m_gk_can_record = false;
+ 	bool attack, attack2;
+ 
+ 	if( !g_menu.main.antiaim.enable.get( ) )
+@@ -815,11 +816,6 @@ void HVH::AntiAim( ) {
+ 	else if( g_cl.m_speed > 0.1f )
+ 		m_mode = AntiAimMode::WALK;
+ 
+-    if ( m_mode == AntiAimMode::WALK && ( g_cl.m_flags & FL_ONGROUND ) && feature_helpers::is_finite( g_cl.m_body ) && std::fabs( g_cl.m_body ) <= 720.f ) {
+-        m_gk_last_move = g_cl.m_body;
+-        m_gk_last_valid = true;
+-    }
+-
+ 	// load settings.
+ 	if( m_mode == AntiAimMode::STAND ) {
+ 		m_pitch = g_menu.main.antiaim.pitch_stand.get( );
+@@ -950,6 +946,14 @@ void HVH::AntiAim( ) {
+ 	if( m_yaw > 0 && real_command && key > 0 && key <= 0xfe && g_input.GetKeyState( key ) )
+ 		g_cl.m_cmd->m_view_angles.y += anti_aim_options::alternating_offset( g_cl.m_cmd->m_command_number,
+ 			g_menu.main.twist.distortion_amount.get( ), g_menu.main.twist.distortion_period.get( ), 90.f );
++    m_gk_can_record = true;
++}
++
++void HVH::RecordGKLastMove( ) {
++    if ( m_gk_can_record && g_cl.m_cmd && gk_options::capture_last_move( m_mode == AntiAimMode::WALK,
++        ( g_cl.m_flags & FL_ONGROUND ) != 0, g_cl.m_lag, g_cl.m_cmd->m_view_angles.y, m_gk_last_move ) )
++        m_gk_last_valid = true;
++    m_gk_can_record = false;
+ }
+ 
+ void HVH::SendPacket( ) {
+diff --git a/hvh.h b/hvh.h
+index a90ec39..a54a39c 100644
+--- a/hvh.h
++++ b/hvh.h
+@@ -59,6 +59,7 @@ public:
+ 	float m_manual_spawn{};
+ 	float m_gk_last_move{};
+ 	bool m_gk_last_valid{};
++	bool m_gk_can_record{};
+ 	float m_fake_last_yaw{};
+ 	bool m_fake_last_valid{};
+ 	float m_fake_last_next{};
+@@ -71,6 +72,7 @@ public:
+ 	void GetAntiAimDirection( );
+ 	float GKDirection( );
+ 	void UpdateManual( );
++	void RecordGKLastMove( );
+ 	void ApplyFakeLastMove( );
+ 	void DrawManual( );
+     bool DoEdgeAntiAim( Player *player, ang_t &out );

@@ -1,0 +1,59 @@
+diff --git a/hvh.cpp b/hvh.cpp
+index 52759b2..e140291 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -757,18 +757,24 @@ void HVH::UpdateTwist( ) {
+ 	if( !g_menu.main.antiaim.enable.get( ) || ( !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.standing_twist.get( ) && !g_menu.main.twist.gk_moving_jitter.get( ) ) ||
+ 		!g_cl.m_processing || !g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals ) {
+ 		m_twist.valid = false;
++        m_gk_twist.valid = false;
+ 		return;
+ 	}
+ 
+ 	CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
+ 	if( !state ) {
+ 		m_twist.valid = false;
++        m_gk_twist.valid = false;
+ 		return;
+ 	}
+ 	twist_math::sample input{ g_cl.m_cmd->m_view_angles.y, g_cl.m_local->m_flLowerBodyYawTarget( ), state->m_goal_feet_yaw,
+ 		state->m_walk_fraction, state->m_crouch_fraction, state->m_walk_run_transition, state->m_dip_cycle,
+ 		state->m_aim_yaw_min, state->m_aim_yaw_max, state->m_speed, g_csgo.m_globals->m_interval, state->m_ground };
+ 	twist_math::advance( m_twist, g_cl.m_cmd->m_command_number, g_cl.m_local, g_cl.m_local->m_flSpawnTime( ), input );
++    if ( g_menu.main.twist.gk_moving_jitter.get( ) )
++        gk_options::predict_server_feet( m_gk_twist, g_cl.m_cmd->m_command_number, g_cl.m_local, g_cl.m_local->m_flSpawnTime( ), input );
++    else
++        m_gk_twist.valid = false;
+ }
+ 
+ void HVH::AntiAim( ) {
+@@ -905,12 +911,12 @@ void HVH::AntiAim( ) {
+         const int command = g_cl.m_cmd->m_command_number;
+         const float spawn = g_cl.m_local->m_flSpawnTime( );
+         float yaw{};
+-        bool selected = twist_math::replay_choice( m_twist, command, g_cl.m_local, spawn, yaw );
++        bool selected = twist_math::replay_choice( m_gk_twist, command, g_cl.m_local, spawn, yaw );
+         CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
+-        if ( !selected && state && twist_math::previous_command( m_twist, command, g_cl.m_local, spawn ) &&
+-            gk_options::moving_jitter( m_view, g_cl.m_abs_yaw, m_twist.prediction.feet_yaw,
+-                m_twist.prediction.yaw_max, g_csgo.m_globals->m_interval, state->m_walk_run_transition, yaw ) ) {
+-            twist_math::remember_choice( m_twist, command, yaw );
++        if ( !selected && state && twist_math::previous_command( m_gk_twist, command, g_cl.m_local, spawn ) &&
++            gk_options::moving_jitter( m_view, g_cl.m_abs_yaw, m_gk_twist.prediction.feet_yaw,
++                m_gk_twist.prediction.yaw_max, g_csgo.m_globals->m_interval, state->m_walk_run_transition, yaw ) ) {
++            twist_math::remember_choice( m_gk_twist, command, yaw );
+             selected = true;
+         }
+         if ( selected ) g_cl.m_cmd->m_view_angles.y = yaw;
+diff --git a/hvh.h b/hvh.h
+index 22b4c69..a90ec39 100644
+--- a/hvh.h
++++ b/hvh.h
+@@ -52,6 +52,7 @@ public:
+ 	float  m_view;
+ 
+ 	twist_math::tracker m_twist{};
++	twist_math::tracker m_gk_twist{};
+ 	movement_options::manual_state m_manual{};
+ 	std::array< bool, 4 > m_manual_down{};
+ 	Player* m_manual_player{};

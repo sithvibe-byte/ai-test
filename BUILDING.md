@@ -52,7 +52,45 @@ The `twist` tab has manual direction toggles with on-screen arrows. Choose custo
 
 <!-- coderabbit-ai-generated-section:v1:17b4d17d1e6611bcc61283d19448d6497cbcc882981bdc4bd671d501b5af5312 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:762926a4e29c26a966b2497d07deaa17b8c003ddb9aabc32221155dbafd68f24 -->
+
 The experimental standing twist has selectable side and strength. Enable anti-aim, a standing yaw mode and fake yaw; it leaves scheduled LBY updates and fake last-move pulses in control. Its effectiveness requires in-game testing.
+
+The `skin browser` tab groups weapons, knives, and gloves. Select a category, model, page, and skin; selections update the existing skin changer settings. Enable the skin changer in `skins`. Choosing a knife or glove skin also selects its model. IDs 10057–10060 use the Hydra glove model in the supplied game data. Existing manual paint IDs, wear, seed, and StatTrak settings remain in `skins`.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3909492806ff920e5297b3351294626f6a7865546cc9348f56d9f599fac31a93 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:49233395fd018ba8990c86c957e2a85f3b730d55c9a09404d3c892357b1ac055 -->
+
+The aimbot option `allow lethal below minimum` caps direct and penetration minimums at the target’s health when enabled. Percentage thresholds retain their existing 100 HP scaling cap. Body-only selection excludes head preferences, automatic head preference respects the selected hitboxes, and pelvis and upper-chest scanning includes their centers.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:cceef8785d30db94c79e497ae3e9e099e31070355f6b79a1e9ab19ac147ccc36 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3ed1f4de292ac39b18d9bc31fe8c8840649eecf74b411c0cea905fac7975a23d -->
+
+The `gk cover` direction option samples nearby and distant cover against the opponent closest to the crosshair. The standing fake-body option `gk timed` records the final moving command angle and uses it near predicted updates. The `twist` tab offers experimental `gk moving jitter`; it requires fake yaw and a walking yaw mode, and moving twist takes priority when both are enabled. Its separate grounded feet-yaw tracker uses the supplied implementation’s body-yaw input. These adaptations need in-game testing; further components and engine-specific prediction must be verified for a complete port.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Multipoint now includes an `arms` option. Enabled capsule multipoints include two side points perpendicular to the capsule axis and the view direction; the existing scale controls their distance from the center.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The `resolver` override key supports hold or toggle mode. It selects the eligible enemy closest to the crosshair and uses the last horizontal mouse movement to choose the side of the configured body-yaw offset. A mouse movement is needed before the override applies; records update on later network updates. Target priority evaluates all eligible players, and head-target hitchance counts head hits. Enemy animation reconstruction retains its saved records but restores the live player eye angles and poses afterward. These changes need in-game verification.
 
