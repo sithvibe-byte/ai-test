@@ -150,7 +150,19 @@ For broken lag compensation, prediction blends the last two turn rates when thre
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-The patch also fixes standing resolver feedback, prediction input guards and the original hitchance calculation, which counted 256 spread seeds against a 255-seed threshold.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ae50fe3c5d54c1abc8c512098b9dd5d17d63af7597eef0d0f236cd158e291ed8 -->
+
+The patch also fixes standing resolver feedback, prediction input guards and the original hitchance calculation, which counted 256 spread seeds against a 255-seed threshold. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a3ca00bdcbf93c3885e8aaba2f5378199986a95b3235ec9ca5dd73ae1e537ddc -->
+
+Spread sampling uses the game's seed range and considers every pellet in each shot, including patterned shotgun pellets when supported by the client. Hitchance counts a shot when at least one pellet hits the target; head targets require a head hit. It does not guarantee damage. These changes need testing in the target game build.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
