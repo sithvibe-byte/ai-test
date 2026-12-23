@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Test visual and prediction helpers
         run: |
-          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test; do
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test; do
             g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
             "/tmp/${test}"
           done
@@ -56,7 +56,8 @@ jobs:
           $gkExe = Join-Path $env:RUNNER_TEMP 'gk-options-test.exe'
           $multipointExe = Join-Path $env:RUNNER_TEMP 'multipoint-math-test.exe'
           $gkAnimationExe = Join-Path $env:RUNNER_TEMP 'gk-animation-test.exe'
-          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitscan_math_test.cpp /Fe:"{10}" && "{10}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\skin_catalog_test.cpp /Fe:"{11}" && "{11}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_options_test.cpp /Fe:"{12}" && "{12}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\multipoint_math_test.cpp /Fe:"{13}" && "{13}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_animation_test.cpp /Fe:"{14}" && "{14}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe, $hitscanExe, $catalogExe, $gkExe, $multipointExe, $gkAnimationExe
+          $feedbackExe = Join-Path $env:RUNNER_TEMP 'resolver-feedback-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitscan_math_test.cpp /Fe:"{10}" && "{10}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\skin_catalog_test.cpp /Fe:"{11}" && "{11}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_options_test.cpp /Fe:"{12}" && "{12}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\multipoint_math_test.cpp /Fe:"{13}" && "{13}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_animation_test.cpp /Fe:"{14}" && "{14}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_feedback_test.cpp /Fe:"{15}" && "{15}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe, $hitscanExe, $catalogExe, $gkExe, $multipointExe, $gkAnimationExe, $feedbackExe
           & cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -95,6 +96,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0014-msvc-include-order.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0015-resolver-feedback-antiaim.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/resolver_feedback.h" upstream/resolver_feedback.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/gk_options.h" upstream/gk_options.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/multipoint_math.h" upstream/multipoint_math.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/skin_catalog.h" upstream/skin_catalog.h

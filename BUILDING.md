@@ -92,7 +92,15 @@ Multipoint now includes an `arms` option. Enabled capsule multipoints include tw
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:de1fd461791b3065a3fd38e2b21c8b63057c98bea3aca94d334941ff4a9801a7 -->
+
 The `resolver` override key supports hold or toggle mode. It selects the eligible enemy closest to the crosshair and uses the last horizontal mouse movement to choose the side of the configured body-yaw offset. A mouse movement is needed before the override applies; records update on later network updates. Target priority evaluates all eligible players, and head-target hitchance counts head hits. Enemy animation reconstruction retains its saved records but restores the live player eye angles and poses afterward. These changes need in-game verification.
+
+Resolver shot feedback waits briefly for hurt events and uses a snapshot of the shot record. It only counts a resolver miss when the recorded trajectory reaches the target, and ignores stale player or resolver states. Recent confirmed head angles can be reused while the body angle stays similar. Short-lag firing records preserve the received firing yaw unless manual override is active. Anti-aim respects manual directions and skips ladders and noclip. These are unverified gameplay changes; a hit registration or performance gain is not established.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
