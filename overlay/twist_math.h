@@ -90,6 +90,25 @@ inline bool select_yaw( float target, float real_feet, const result& predicted, 
 	return true;
 }
 
+// Recovered FamilyHook walking-yaw calculation using the available feet estimates.
+inline bool family_walk_yaw( float real_yaw, float real_feet, float fake_feet, float range,
+	float maximum_deviation, float update_delta, float& out ) {
+	const float values[] = { real_yaw, real_feet, fake_feet, range, maximum_deviation, update_delta };
+	for( float value : values ) if( !feature_helpers::is_finite( value ) ) return false;
+	if( std::fabs( real_yaw ) > 720.f || std::fabs( real_feet ) > 720.f || std::fabs( fake_feet ) > 720.f ||
+		range < 0.f || range > 30.f || maximum_deviation < 0.f || maximum_deviation > 180.f ||
+		update_delta <= 0.f || update_delta > .1f ) return false;
+	const float foot_delta = normalize( fake_feet - real_feet );
+	if( std::fabs( foot_delta ) <= range + .01f ) return false;
+	const float real_delta = normalize( real_yaw - real_feet );
+	const float base = ( foot_delta <= 0.f ) == ( real_delta >= 0.f ) ? real_feet : fake_feet;
+	const float candidate = normalize( base + std::copysign( ( range * 20.f + 30.f ) * update_delta, real_delta ) );
+	const float deviation = normalize( candidate - real_yaw );
+	out = std::fabs( deviation ) > maximum_deviation ?
+		normalize( real_yaw + std::copysign( maximum_deviation, deviation ) ) : candidate;
+	return true;
+}
+
 // Choose a bounded edge of the predicted standing animation range.
 inline bool select_standing_yaw( const result& predicted, int side, float strength, float& out ) {
 	if( !feature_helpers::is_finite( predicted.feet_yaw ) || !feature_helpers::is_finite( predicted.yaw_max ) ||

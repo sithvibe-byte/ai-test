@@ -31,6 +31,16 @@ inline float angle_delta(float angle) {
     if (angle < -180.f) angle += 360.f;
     return angle;
 }
+// A recent, observed body-yaw change is stronger evidence than a predicted timer.
+inline bool observed_body_update(float current_body, float previous_body, float current_time,
+    float previous_time, bool current_ground, bool previous_ground, bool previous_dormant) {
+    if (previous_dormant || !current_ground || !previous_ground ||
+        !feature_helpers::is_finite(current_body) || !feature_helpers::is_finite(previous_body) ||
+        !feature_helpers::is_finite(current_time) || !feature_helpers::is_finite(previous_time) ||
+        std::fabs(current_body) > 720.f || std::fabs(previous_body) > 720.f) return false;
+    const float gap = current_time - previous_time;
+    return gap > 0.f && gap <= .35f && std::fabs(angle_delta(current_body - previous_body)) > 1.5f;
+}
 struct angle_memory {
     bool valid{};
     float yaw{}, body{}, sim_time{};

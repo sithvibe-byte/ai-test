@@ -46,6 +46,13 @@ inline float safe_turn_change( float angle_delta, float elapsed, float tick_inte
 	return is_finite( change ) && std::fabs( change ) <= 6.f ? change : 0.f;
 }
 
+// Smooth consecutive turns only when both samples turn in the same direction.
+inline float smooth_turn_change( float recent, float older ) {
+	if( !is_finite( recent ) || !is_finite( older ) || std::fabs( recent ) > 6.f ||
+		std::fabs( older ) > 6.f || recent * older <= 0.f ) return recent;
+	return ( 2.f * recent + older ) / 3.f;
+}
+
 inline float strafe_asin_argument( float speed ) {
 	if( !is_finite( speed ) || speed <= 15.f )
 		return 1.f;

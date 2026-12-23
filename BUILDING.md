@@ -98,7 +98,33 @@ Multipoint now includes an `arms` option. Enabled capsule multipoints include tw
 
 The `resolver` override key supports hold or toggle mode. It selects the eligible enemy closest to the crosshair and uses the last horizontal mouse movement to choose the side of the configured body-yaw offset. A mouse movement is needed before the override applies; records update on later network updates. Target priority evaluates all eligible players, and head-target hitchance counts head hits. Enemy animation reconstruction retains its saved records but restores the live player eye angles and poses afterward. These changes need in-game verification.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0e21243b3982eaffd4d9af499d6c57adc483cb092fd5f430f87b320db33daae4 -->
+
 Resolver shot feedback waits briefly for hurt events and uses a snapshot of the shot record. It only counts a resolver miss when the recorded trajectory reaches the target, and ignores stale player or resolver states. Recent confirmed head angles can be reused while the body angle stays similar. Short-lag firing records preserve the received firing yaw unless manual override is active. Anti-aim respects manual directions and skips ladders and noclip. These are unverified gameplay changes; a hit registration or performance gain is not established.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d590a5712d93e52ce2487495bebdf9bcaa39c79145af3e705a2ed4afc745a222 -->
+
+Enemy rendering uses normal client interpolation and animation updates. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live behavior and resolver accuracy still require in-game verification.
+
+The experimental `family moving twist` option uses the supplied recovered walking-yaw calculation with this project’s estimated feet and local animation update delta. It requires anti-aim, fake yaw and a walking yaw mode. Its range and clamp controls are in the `twist` tab. When enabled it takes precedence over the other moving-twist options. The supplied anti-aim reconstruction has missing functions and is not a full port.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a1e40cebcdc0b5da49bfc297322270dfb65aadf85bbd86ecd7553454cca32c1e -->
+
+The resolver recognizes a recent observed body-yaw update on continuous grounded records. Firing yaw and the manual override retain priority; behavior and accuracy require game testing.
+
+For broken lag compensation, prediction blends the last two turn rates when three recent movement records agree on turn direction. Penetration accounts for heavy armor head damage, uses the forward ray for player clipping, and stops when a wall exit is invalid. These changes require in-game testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

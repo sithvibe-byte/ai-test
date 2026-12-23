@@ -6,6 +6,14 @@
 
 int main( ) {
 	using namespace twist_math;
+	float family_yaw{};
+	assert( family_walk_yaw( 0.f, 0.f, 40.f, 10.f, 100.f, .02f, family_yaw ) && std::fabs( family_yaw - 44.6f ) < .001f );
+	assert( family_walk_yaw( 0.f, 0.f, 40.f, 10.f, 30.f, .02f, family_yaw ) && std::fabs( family_yaw - 30.f ) < .001f );
+	assert( family_walk_yaw( 179.f, 179.f, -141.f, 10.f, 30.f, .02f, family_yaw ) && std::fabs( family_yaw + 151.f ) < .001f );
+	assert( !family_walk_yaw( 0.f, 0.f, 10.f, 10.f, 30.f, .02f, family_yaw ) );
+	assert( !family_walk_yaw( 0.f, 0.f, 40.f, 31.f, 30.f, .02f, family_yaw ) );
+	assert( !family_walk_yaw( 0.f, 0.f, 40.f, 10.f, 30.f, 0.f, family_yaw ) );
+	assert( !family_walk_yaw( 0.f, std::numeric_limits<float>::quiet_NaN(), 40.f, 10.f, 30.f, .02f, family_yaw ) );
 	sample input{ 90.f, 0.f, 0.f, 1.f, 0.f, 0.5f, 0.f, -58.f, 58.f, 100.f, 1.f / 64.f, true };
 	result out{};
 	assert( simulate( input, out ) );

@@ -1,0 +1,73 @@
+diff --git a/hvh.cpp b/hvh.cpp
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -751,7 +751,7 @@
+ }
+ 
+ void HVH::UpdateTwist( ) {
+-	if( !g_menu.main.antiaim.enable.get( ) || ( !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.standing_twist.get( ) && !g_menu.main.twist.gk_moving_jitter.get( ) ) ||
++	if( !g_menu.main.antiaim.enable.get( ) || ( !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && !g_menu.main.twist.standing_twist.get( ) && !g_menu.main.twist.gk_moving_jitter.get( ) ) ||
+ 		!g_cl.m_processing || !g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals ) {
+ 		m_twist.valid = false;
+         m_gk_twist.valid = false;
+@@ -885,7 +885,24 @@
+ 
+     const bool manual_direction = g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none;
+     const bool real_yaw = !g_menu.main.antiaim.fake_yaw.get( ) || !*g_cl.m_packet || !*g_cl.m_final_packet;
+-	if( g_menu.main.twist.moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 && real_yaw && !manual_direction && !g_cl.m_lag ) {
++    // Recovered walking twist using this project's estimated fake feet and animation update delta.
++    if ( g_menu.main.twist.family_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 &&
++         g_menu.main.antiaim.fake_yaw.get( ) && real_yaw && !manual_direction && !g_cl.m_lag ) {
++        const int command = g_cl.m_cmd->m_command_number;
++        const float spawn = g_cl.m_local->m_flSpawnTime( );
++        float yaw{};
++        bool selected = twist_math::replay_choice( m_twist, command, g_cl.m_local, spawn, yaw );
++        CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
++        if ( !selected && state && twist_math::previous_command( m_twist, command, g_cl.m_local, spawn ) &&
++             twist_math::family_walk_yaw( g_cl.m_cmd->m_view_angles.y, g_cl.m_abs_yaw, m_twist.prediction.feet_yaw,
++                 g_menu.main.twist.family_twist_range.get( ), g_menu.main.twist.family_twist_clamp.get( ), state->m_update_delta, yaw ) ) {
++            twist_math::remember_choice( m_twist, command, yaw );
++            selected = true;
++        }
++        if ( selected ) g_cl.m_cmd->m_view_angles.y = yaw;
++    }
++
++	if( g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 && real_yaw && !manual_direction && !g_cl.m_lag ) {
+ 		const int command = g_cl.m_cmd->m_command_number;
+ 		const float spawn = g_cl.m_local->m_flSpawnTime( );
+ 		float yaw{};
+@@ -900,7 +917,7 @@
+ 	}
+ 
+     // The supplied moving-jitter branch uses predicted feet yaw from the 2018 animation tracker.
+-    if ( g_menu.main.twist.gk_moving_jitter.get( ) && !g_menu.main.twist.moving_twist.get( ) &&
++    if ( g_menu.main.twist.gk_moving_jitter.get( ) && !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) &&
+         m_mode == AntiAimMode::WALK && m_yaw > 0 && g_menu.main.antiaim.fake_yaw.get( ) &&
+         !( g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none ) &&
+         ( !*g_cl.m_packet || !*g_cl.m_final_packet ) && !g_cl.m_lag ) {
+diff --git a/menu.h b/menu.h
+--- a/menu.h
++++ b/menu.h
+@@ -2211,6 +2211,9 @@
+ class TwistTab : public Tab {
+ public:
+ 	Checkbox moving_twist;
++	Checkbox family_moving_twist;
++	Slider family_twist_range;
++	Slider family_twist_clamp;
+ 	Checkbox gk_moving_jitter;
+ 	Checkbox standing_twist;
+ 	Dropdown standing_twist_side;
+@@ -2231,6 +2234,12 @@
+ 		SetTitle( XOR( "twist" ) );
+ 		moving_twist.setup( XOR( "moving twist (experimental)" ), XOR( "moving_twist" ) );
+ 		RegisterElement( &moving_twist );
++        family_moving_twist.setup( XOR( "family moving twist (experimental)" ), XOR( "family_moving_twist" ) );
++        RegisterElement( &family_moving_twist, 1 );
++        family_twist_range.setup( XOR( "family twist range" ), XOR( "family_twist_range" ), 0.f, 30.f, true, 0, 10.f, 1.f, XOR( L" deg" ) );
++        RegisterElement( &family_twist_range, 1 );
++        family_twist_clamp.setup( XOR( "family twist clamp" ), XOR( "family_twist_clamp" ), 0.f, 180.f, true, 0, 90.f, 1.f, XOR( L" deg" ) );
++        RegisterElement( &family_twist_clamp, 1 );
+ 		gk_moving_jitter.setup( XOR( "gk moving jitter (experimental)" ), XOR( "gk_moving_jitter" ) );
+ 		RegisterElement( &gk_moving_jitter, 1 );
+ 		standing_twist.setup( XOR( "standing twist (experimental)" ), XOR( "standing_twist" ) );

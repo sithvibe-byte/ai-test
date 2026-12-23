@@ -5,6 +5,10 @@
 #include <limits>
 
 int main( ) {
+	assert( std::fabs( feature_helpers::smooth_turn_change( 3.f, 6.f ) - 4.f ) < .001f );
+	assert( feature_helpers::smooth_turn_change( 3.f, -2.f ) == 3.f );
+	assert( feature_helpers::smooth_turn_change( 3.f, 0.f ) == 3.f );
+	assert( feature_helpers::smooth_turn_change( 3.f, 7.f ) == 3.f );
 	using namespace feature_helpers;
 	assert( is_weapon_view_model( "models/weapons/v_rif_ak47.mdl" ) );
 	assert( !is_weapon_view_model( "models/weapons/v_models/arms/glove.mdl" ) );

@@ -1,0 +1,25 @@
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -156,6 +156,21 @@
+ 	else if( record->m_mode == Modes::RESOLVE_AIR )
+ 		ResolveAir( data, record );
+ 
++    // A networked body-yaw change on a continuous grounded record is an
++    // observed update; prefer it to a standing timer guess. Do not infer it
++    // while extrapolating a record or across a dormancy/landing boundary.
++    if ( record->m_mode != Modes::RESOLVE_WALK && record->m_pred_time == record->m_sim_time &&
++         data->m_records.size( ) >= 2 && data->m_records.front( ).get( ) == record ) {
++        LagRecord* previous = data->m_records[ 1 ].get( );
++        if ( previous && resolver_feedback::observed_body_update( record->m_body, previous->m_body,
++             record->m_sim_time, previous->m_sim_time, ( record->m_flags & FL_ONGROUND ) != 0,
++             ( previous->m_flags & FL_ONGROUND ) != 0, previous->dormant( ) ) ) {
++            record->m_eye_angles.y = record->m_body;
++            record->m_mode = Modes::RESOLVE_BODY;
++            data->m_body_update = record->m_anim_time + 1.1f;
++        }
++    }
++
+     if ( resolver_feedback::reliable_shot( record->m_shot, record->m_lag, ShouldOverride( player ), firing_yaw ) ) {
+         record->m_eye_angles.y = firing_yaw;
+         record->m_mode = Modes::RESOLVE_SHOT;
