@@ -1,0 +1,181 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 1e44c10..1bd881a 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -145,7 +145,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	bool fake = scale > 1.f && g_menu.main.aimbot.correct.get( );
+ 
+ 	// if using fake angles, correct angles.
+-	if ( fake || g_resolver.m_override_active )
++	if ( fake || g_resolver.ShouldOverride( m_player ) )
+ 		g_resolver.ResolveAngles( m_player, record );
+ 
+ 	// set stuff before animating.
+diff --git a/client.cpp b/client.cpp
+index f7180a0..34114c5 100644
+--- a/client.cpp
++++ b/client.cpp
+@@ -182,6 +182,7 @@ void Client::DoMove( ) {
+ 	penetration::PenetrationOutput_t tmp_pen_data{ };
+ 
+ 	// run movement code before input prediction.
++	g_resolver.UpdateMouse( m_cmd->m_mousedx );
+ 	g_hvh.UpdateManual( );
+ 	g_movement.JumpRelated( );
+ 	g_movement.Strafe( );
+diff --git a/hvh.cpp b/hvh.cpp
+index 5107ff7..fda227f 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -706,7 +706,7 @@ void HVH::DoFakeAntiAim( ) {
+ }
+ 
+ void HVH::UpdateTwist( ) {
+-	if( !g_menu.main.antiaim.enable.get( ) || !g_menu.main.twist.moving_twist.get( ) ||
++	if( !g_menu.main.antiaim.enable.get( ) || ( !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.standing_twist.get( ) ) ||
+ 		!g_cl.m_processing || !g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals ) {
+ 		m_twist.valid = false;
+ 		return;
+@@ -844,6 +844,28 @@ void HVH::AntiAim( ) {
+ 			g_cl.m_cmd->m_view_angles.y = yaw;
+ 	}
+ 
++	// On standing real commands, select an edge of the predicted foot-yaw range.
++	const bool real_standing = g_menu.main.antiaim.fake_yaw.get( ) && ( !*g_cl.m_packet || !*g_cl.m_final_packet );
++	const bool lby_update = !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred &&
++		( g_menu.main.antiaim.body_fake_stand.get( ) > 0 || ( g_menu.main.twist.fake_last_move.get( ) && m_fake_last_valid ) );
++	if( g_menu.main.twist.standing_twist.get( ) && m_mode == AntiAimMode::STAND && m_yaw > 0 &&
++		real_standing && !lby_update && !g_cl.m_lag ) {
++		const int command = g_cl.m_cmd->m_command_number;
++		const float spawn = g_cl.m_local->m_flSpawnTime( );
++		float yaw{};
++		bool selected = twist_math::replay_choice( m_twist, command, g_cl.m_local, spawn, yaw );
++		if( !selected && twist_math::previous_command( m_twist, command, g_cl.m_local, spawn ) ) {
++			const auto side_mode = g_menu.main.twist.standing_twist_side.get( );
++			const int side = side_mode == 1 ? 1 : side_mode == 2 ? -1 : ( ( command / 2 ) & 1 ? -1 : 1 );
++			if( twist_math::select_standing_yaw( m_twist.prediction, side, g_menu.main.twist.standing_twist_strength.get( ), yaw ) ) {
++				twist_math::remember_choice( m_twist, command, yaw );
++				selected = true;
++			}
++		}
++		if( selected )
++			g_cl.m_cmd->m_view_angles.y = yaw;
++	}
++
+ 	// Force a bounded real-yaw oscillation while the configured key is held.
+ 	const int key = g_menu.main.twist.force_distortion.get( );
+ 	const bool real_command = !g_menu.main.antiaim.fake_yaw.get( ) || !*g_cl.m_packet || !*g_cl.m_final_packet;
+diff --git a/menu.h b/menu.h
+index 6e30db0..454591b 100644
+--- a/menu.h
++++ b/menu.h
+@@ -2171,7 +2171,7 @@ public:
+ 		RegisterElement( &override_key );
+ 		override_mode.setup( XOR( "override mode" ), XOR( "resolver_override_mode" ), { XOR( "hold" ), XOR( "toggle" ) } );
+ 		RegisterElement( &override_mode );
+-		override_yaw.setup( XOR( "body yaw offset (all enemies)" ), XOR( "resolver_override_yaw" ), -180.f, 180.f, true, 0, 0.f, 1.f, XOR( L" deg" ) );
++		override_yaw.setup( XOR( "mouse offset magnitude" ), XOR( "resolver_override_yaw" ), 0.f, 180.f, true, 0, 60.f, 1.f, XOR( L" deg" ) );
+ 		RegisterElement( &override_yaw );
+ 	}
+ };
+@@ -2179,6 +2179,9 @@ public:
+ class TwistTab : public Tab {
+ public:
+ 	Checkbox moving_twist;
++	Checkbox standing_twist;
++	Dropdown standing_twist_side;
++	Slider standing_twist_strength;
+ 	Keybind force_distortion;
+ 	Slider distortion_amount;
+ 	Slider distortion_period;
+@@ -2195,6 +2198,12 @@ public:
+ 		SetTitle( XOR( "twist" ) );
+ 		moving_twist.setup( XOR( "moving twist (experimental)" ), XOR( "moving_twist" ) );
+ 		RegisterElement( &moving_twist );
++		standing_twist.setup( XOR( "standing twist (experimental)" ), XOR( "standing_twist" ) );
++		RegisterElement( &standing_twist );
++		standing_twist_side.setup( XOR( "standing twist side" ), XOR( "standing_twist_side" ), { XOR( "alternate" ), XOR( "left" ), XOR( "right" ) } );
++		RegisterElement( &standing_twist_side );
++		standing_twist_strength.setup( XOR( "standing twist strength" ), XOR( "standing_twist_strength" ), 0.f, 100.f, true, 0, 85.f, 1.f, XOR( L"%" ) );
++		RegisterElement( &standing_twist_strength );
+ 		force_distortion.setup( XOR( "force distortion (hold)" ), XOR( "force_distortion" ) );
+ 		RegisterElement( &force_distortion );
+ 		distortion_amount.setup( XOR( "distortion amount" ), XOR( "distortion_amount" ), 0.f, 90.f, true, 0, 30.f, 1.f, XOR( L" deg" ) );
+diff --git a/resolver.cpp b/resolver.cpp
+index cee0164..f0de1ff 100644
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -2,10 +2,44 @@
+ 
+ Resolver g_resolver{};;
+ 
++void Resolver::UpdateMouse( int dx ) {
++	if( !g_gui.m_open )
++		m_mouse_side = resolver_controls::mouse_side( dx, m_mouse_side );
++}
++
++bool Resolver::ShouldOverride( Player* player ) const {
++	return m_override_active && m_mouse_side != 0 && player && player == m_override_target;
++}
++
+ void Resolver::UpdateOverride( ) {
+ 	const int key = g_menu.main.resolver_extra.override_key.get( );
+ 	const bool down = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
+ 	m_override_active = m_override_key.update( key, static_cast< int >( g_menu.main.resolver_extra.override_mode.get( ) ), down, g_gui.m_open );
++	m_override_target = nullptr;
++	if( !m_override_active || !g_csgo.m_engine || !g_csgo.m_entlist || !g_csgo.m_globals ||
++		!g_cl.m_local || !g_cl.m_local->alive( ) || !g_csgo.m_engine->IsInGame( ) )
++		return;
++	ang_t view{};
++	g_csgo.m_engine->GetViewAngles( view );
++	vec3_t forward;
++	math::AngleVectors( view, &forward );
++	const vec3_t origin = g_cl.m_local->GetShootPosition( );
++	float best = -2.f;
++	const int limit = std::min( g_csgo.m_globals->m_max_clients, 64 );
++	for( int i = 1; i <= limit; ++i ) {
++		Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
++		if( !g_aimbot.IsValidTarget( player ) )
++			continue;
++		vec3_t delta = player->WorldSpaceCenter( ) - origin;
++		const float length = delta.normalize( );
++		if( !feature_helpers::is_finite( length ) || length <= 0.001f )
++			continue;
++		const float alignment = forward.dot( delta );
++		if( resolver_controls::better_alignment( alignment, best ) ) {
++			best = alignment;
++			m_override_target = player;
++		}
++	}
+ }
+ 
+ LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
+@@ -133,8 +167,10 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+ 	else if( record->m_mode == Modes::RESOLVE_AIR )
+ 		ResolveAir( data, record );
+ 
+-	if( m_override_active && feature_helpers::is_finite( record->m_body ) && std::fabs( record->m_body ) <= 720.f )
+-		record->m_eye_angles.y = record->m_body + anti_aim_options::custom_offset( g_menu.main.resolver_extra.override_yaw.get( ) );
++	if( ShouldOverride( player ) && feature_helpers::is_finite( record->m_body ) && std::fabs( record->m_body ) <= 720.f ) {
++		const float amount = std::fabs( anti_aim_options::custom_offset( g_menu.main.resolver_extra.override_yaw.get( ) ) );
++		record->m_eye_angles.y = record->m_body + static_cast< float >( m_mouse_side ) * amount;
++	}
+ 
+ 	// normalize the eye angles, doesn't really matter but its clean.
+ 	math::NormalizeAngle( record->m_eye_angles.y );
+diff --git a/resolver.h b/resolver.h
+index f7f41b5..912fe07 100644
+--- a/resolver.h
++++ b/resolver.h
+@@ -19,7 +19,11 @@ public:
+ public:
+ 	resolver_controls::key_state m_override_key{};
+ 	bool m_override_active{};
++	Player* m_override_target{};
++	int m_mouse_side{};
+ 	void UpdateOverride( );
++	void UpdateMouse( int dx );
++	bool ShouldOverride( Player* player ) const;
+ 	LagRecord* FindIdealRecord( AimPlayer* data );
+ 	LagRecord* FindLastRecord( AimPlayer* data );
+ 	float GetAwayAngle( LagRecord* record );

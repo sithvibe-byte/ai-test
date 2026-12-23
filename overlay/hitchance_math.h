@@ -11,6 +11,9 @@ inline unsigned required_hits(float percent) {
     percent = std::clamp(percent, 0.f, 100.f);
     return static_cast<unsigned>(std::ceil(percent * seed_count / 100.f));
 }
+inline bool accepts_hitgroup(int aimed, int hit, int head) {
+    return aimed != head || hit == head;
+}
 inline bool can_still_pass(unsigned hits, unsigned tested, unsigned required) {
     return tested <= seed_count && hits <= tested && hits + (seed_count - tested) >= required;
 }

@@ -26,6 +26,12 @@ int main( ) {
 	input.yaw_max = 58.f;
 	input.walk_run = 10.f;
 	assert( !simulate( input, out ) );
+	float standing{};
+	assert( select_standing_yaw( { 170.f, 58.f, -40.f }, 1, 100.f, standing ) && std::fabs( standing + 133.f ) < .001f );
+	assert( select_standing_yaw( { 0.f, 58.f, -40.f }, -1, 50.f, standing ) && std::fabs( standing + 19.5f ) < .001f );
+	assert( !select_standing_yaw( { 0.f, 58.f, 0.f }, 1, 100.f, standing ) );
+	assert( !select_standing_yaw( { 0.f, 58.f, -58.f }, 0, 100.f, standing ) );
+	assert( !select_standing_yaw( { 0.f, 58.f, -58.f }, 1, std::numeric_limits<float>::quiet_NaN( ), standing ) );
 	float yaw = 123.f;
 	assert( !select_yaw( 0.f, 0.f, { 5.f, 58.f }, yaw ) && yaw == 123.f );
 	assert( select_yaw( 30.f, 0.f, { -40.f, 58.f }, yaw ) );

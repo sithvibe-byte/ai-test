@@ -4,6 +4,9 @@
 
 int main() {
     using namespace hitchance_math;
+    assert(accepts_hitgroup(1, 1, 1));
+    assert(!accepts_hitgroup(1, 2, 1));
+    assert(accepts_hitgroup(2, 1, 1));
     assert(required_hits(0.f) == 0);
     assert(required_hits(50.f) == 128);
     assert(required_hits(99.f) == 254);

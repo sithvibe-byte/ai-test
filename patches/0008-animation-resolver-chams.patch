@@ -1,0 +1,479 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 38ae7c6..1e44c10 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -37,6 +37,8 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	backup.m_eflags = m_player->m_iEFlags( );
+ 	backup.m_duck = m_player->m_flDuckAmount( );
+ 	backup.m_body = m_player->m_flLowerBodyYawTarget( );
++	backup.m_eye_angles = m_player->m_angEyeAngles( );
++	m_player->GetPoseParameters( backup.m_poses );
+ 	m_player->GetAnimLayers( backup.m_layers );
+ 
+ 	// is player a bot?
+@@ -143,7 +145,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	bool fake = scale > 1.f && g_menu.main.aimbot.correct.get( );
+ 
+ 	// if using fake angles, correct angles.
+-	if ( fake )
++	if ( fake || g_resolver.m_override_active )
+ 		g_resolver.ResolveAngles( m_player, record );
+ 
+ 	// set stuff before animating.
+@@ -177,6 +179,8 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	m_player->m_iEFlags( ) = backup.m_eflags;
+ 	m_player->m_flDuckAmount( ) = backup.m_duck;
+ 	m_player->m_flLowerBodyYawTarget( ) = backup.m_body;
++	m_player->m_angEyeAngles( ) = backup.m_eye_angles;
++	m_player->SetPoseParameters( backup.m_poses );
+ 	m_player->SetAbsOrigin( backup.m_abs_origin );
+ 	m_player->SetAnimLayers( backup.m_layers );
+ 
+@@ -535,13 +539,15 @@ void Aimbot::think( ) {
+ }
+ 
+ void Aimbot::find( ) {
+-	struct BestTarget_t { Player *player; vec3_t pos; float damage; LagRecord *record; };
++	struct BestTarget_t { Player *player; vec3_t pos; float damage; int hitgroup; LagRecord *record; };
+ 
+ 	vec3_t       tmp_pos;
+ 	float        tmp_damage;
++	int          tmp_hitgroup{};
+ 	BestTarget_t best;
+ 	best.player = nullptr;
+ 	best.damage = -1.f;
++	best.hitgroup = 0;
+ 	best.pos = vec3_t{ };
+ 	best.record = nullptr;
+ 
+@@ -567,14 +573,14 @@ void Aimbot::find( ) {
+ 				continue;
+ 
+ 			// rip something went wrong..
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, front ) && SelectTarget( front, tmp_pos, tmp_damage ) ) {
++			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, front ) && SelectTarget( front, tmp_pos, tmp_damage ) ) {
+ 
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+ 				best.damage = tmp_damage;
++				best.hitgroup = tmp_hitgroup;
+ 				best.record = front;
+-				break;
+ 			}
+ 		}
+ 
+@@ -590,13 +596,13 @@ void Aimbot::find( ) {
+ 				continue;
+ 
+ 			// try to select best record as target.
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, ideal ) && SelectTarget( ideal, tmp_pos, tmp_damage ) ) {
++			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, ideal ) && SelectTarget( ideal, tmp_pos, tmp_damage ) ) {
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+ 				best.damage = tmp_damage;
++				best.hitgroup = tmp_hitgroup;
+ 				best.record = ideal;
+-				break;
+ 			}
+ 
+ 			LagRecord *last = g_resolver.FindLastRecord( t );
+@@ -608,13 +614,13 @@ void Aimbot::find( ) {
+ 				continue;
+ 
+ 			// rip something went wrong..
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, last ) && SelectTarget( last, tmp_pos, tmp_damage ) ) {
++			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, last ) && SelectTarget( last, tmp_pos, tmp_damage ) ) {
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+ 				best.damage = tmp_damage;
++				best.hitgroup = tmp_hitgroup;
+ 				best.record = last;
+-				break;
+ 			}
+ 		}
+ 	}
+@@ -637,7 +643,7 @@ void Aimbot::find( ) {
+ 		m_stop = !( g_cl.m_buttons & IN_JUMP );
+ 
+ 		bool on = g_menu.main.aimbot.hitchance.get( ) && g_menu.main.config.mode.get( ) == 0;
+-		bool hit = on && CheckHitchance( m_target, m_angle );
++		bool hit = on && CheckHitchance( m_target, m_angle, best.hitgroup );
+ 
+ 		// if we can scope.
+ 		bool can_scope = !g_cl.m_local->m_bIsScoped( ) && ( g_cl.m_weapon_id == AUG || g_cl.m_weapon_id == SG553 || g_cl.m_weapon_type == WEAPONTYPE_SNIPER_RIFLE );
+@@ -668,7 +674,7 @@ void Aimbot::find( ) {
+ 	}
+ }
+ 
+-bool Aimbot::CheckHitchance( Player *player, const ang_t &angle ) {
++bool Aimbot::CheckHitchance( Player *player, const ang_t &angle, int hitgroup ) {
+ 	constexpr unsigned SEED_COUNT = hitchance_math::seed_count;
+ 
+ 	vec3_t     start{ g_cl.m_shoot_pos }, end, fwd, right, up, dir, wep_spread;
+@@ -702,7 +708,8 @@ bool Aimbot::CheckHitchance( Player *player, const ang_t &angle ) {
+ 		g_csgo.m_engine_trace->ClipRayToEntity( Ray( start, end ), CS_MASK_SHOOT | CONTENTS_HITBOX, player, &tr );
+ 
+ 		// check if we hit a valid player / hitgroup on the player and increment total hits.
+-		if ( tr.m_entity == player && game::IsValidHitgroup( tr.m_hitgroup ) )
++		if ( tr.m_entity == player && game::IsValidHitgroup( tr.m_hitgroup ) &&
++			hitchance_math::accepts_hitgroup( hitgroup, tr.m_hitgroup, HITGROUP_HEAD ) )
+ 			++total_hits;
+ 
+ 		// we made it.
+@@ -900,7 +907,7 @@ bool AimPlayer::SetupHitboxPoints( LagRecord *record, BoneArray *bones, int inde
+ 	return true;
+ }
+ 
+-bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, LagRecord *record ) {
++bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, LagRecord *record ) {
+ 	bool                  done, pen;
+ 	float                 dmg, pendmg;
+ 	HitscanData_t         scan;
+@@ -983,6 +990,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, LagRecord *recor
+ 						// save new best data.
+ 						scan.m_damage = out.m_damage;
+ 						scan.m_pos = point;
++						scan.m_hitgroup = out.m_hitgroup;
+ 
+ 						// if the first point is lethal
+ 						// screw the other ones.
+@@ -996,6 +1004,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, LagRecord *recor
+ 					// save new best data.
+ 					scan.m_damage = out.m_damage;
+ 					scan.m_pos = point;
++					scan.m_hitgroup = out.m_hitgroup;
+ 					break;
+ 				}
+ 			}
+@@ -1011,6 +1020,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, LagRecord *recor
+ 	if ( scan.m_damage > 0.f ) {
+ 		aim = scan.m_pos;
+ 		damage = scan.m_damage;
++		hitgroup = scan.m_hitgroup;
+ 		return true;
+ 	}
+ 
+diff --git a/aimbot.h b/aimbot.h
+index edbbc28..a33beb2 100644
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -12,14 +12,17 @@ struct AnimationBackup_t {
+ 	vec3_t           m_velocity, m_abs_velocity;
+ 	int              m_flags, m_eflags;
+ 	float            m_duck, m_body;
++	ang_t            m_eye_angles;
++	float            m_poses[ 24 ];
+ 	C_AnimationLayer m_layers[ 13 ];
+ };
+ 
+ struct HitscanData_t {
+ 	float  m_damage;
+ 	vec3_t m_pos;
++	int m_hitgroup;
+ 
+-	__forceinline HitscanData_t( ) : m_damage{ 0.f }, m_pos{} {}
++	__forceinline HitscanData_t( ) : m_damage{ 0.f }, m_pos{}, m_hitgroup{} {}
+ };
+ 
+ struct HitscanBox_t {
+@@ -67,7 +70,7 @@ public:
+ 	void OnRoundStart( Player* player );
+ 	void SetupHitboxes( LagRecord* record, bool history );
+ 	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points );
+-	bool GetBestAimPosition( vec3_t& aim, float& damage, LagRecord* record );
++	bool GetBestAimPosition( vec3_t& aim, float& damage, int& hitgroup, LagRecord* record );
+ 
+ public:
+ 	void reset( ) {
+@@ -177,7 +180,7 @@ public:
+ 	void StripAttack( );
+ 	void think( );
+ 	void find( );
+-	bool CheckHitchance( Player* player, const ang_t& angle );
++	bool CheckHitchance( Player* player, const ang_t& angle, int hitgroup );
+ 	bool SelectTarget( LagRecord* record, const vec3_t& aim, float damage );
+ 	void apply( );
+ 
+diff --git a/chams.cpp b/chams.cpp
+index fb95638..f2060d7 100644
+--- a/chams.cpp
++++ b/chams.cpp
+@@ -1,5 +1,6 @@
+ #include "includes.h"
+ #include "network_history.h"
++#include "chams_rotation.h"
+ 
+ Chams g_chams{ };;
+ 
+@@ -147,6 +148,32 @@ void Chams::RenderHistoryChams( int index ) {
+ 	SetAlpha( 1.f );
+ }
+ 
++void Chams::RenderLocalYaw( Player* player, float yaw, Color color ) {
++	if( !player || !g_cl.m_processing || !feature_helpers::is_finite( yaw ) || !feature_helpers::is_finite( g_cl.m_abs_yaw ) ||
++		std::fabs( yaw ) > 720.f || std::fabs( g_cl.m_abs_yaw ) > 720.f )
++		return;
++	auto& cache = player->m_BoneCache( );
++	if( !cache.m_pCachedBones || cache.m_CachedBoneCount < 1 || cache.m_CachedBoneCount > 128 )
++		return;
++	BoneArray bones[ 128 ];
++	const int count = cache.m_CachedBoneCount;
++	std::memcpy( bones, cache.m_pCachedBones, sizeof( BoneArray ) * count );
++	const vec3_t origin = player->GetAbsOrigin( );
++	const float delta = math::NormalizedAngle( yaw - g_cl.m_abs_yaw );
++	for( int i = 0; i < count; ++i )
++		if( !chams_rotation::rotate( bones[ i ], origin.x, origin.y, delta ) )
++			return;
++	BoneArray* original = cache.m_pCachedBones;
++	cache.m_pCachedBones = bones;
++	SetAlpha( g_menu.main.visual_extras.ghost_opacity.get( ) / 100.f );
++	SetupMaterial( debugdrawflat, color, false );
++	player->DrawModel( );
++	cache.m_pCachedBones = original;
++	g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++	SetColor( colors::white );
++	SetAlpha( 1.f );
++}
++
+ bool Chams::DrawModel( uintptr_t ctx, const DrawModelState_t& state, const ModelRenderInfo_t& info, matrix3x4_t* bone ) {
+ 	// store and validate model type.
+ 	model_type_t type = GetModelType( info );
+@@ -190,6 +217,10 @@ void Chams::RenderPlayer( Player* player ) {
+ 	// this is the local player.
+ 	// we always draw the local player manually in drawmodel.
+ 	if( player->m_bIsLocalPlayer( ) ) {
++		if( g_menu.main.visual_extras.lby_ghost.get( ) )
++			RenderLocalYaw( player, g_cl.m_body, g_menu.main.visual_extras.lby_ghost_color.get( ) );
++		if( g_menu.main.visual_extras.twist_ghost.get( ) && g_hvh.m_twist.valid )
++			RenderLocalYaw( player, g_hvh.m_twist.prediction.feet_yaw, g_menu.main.visual_extras.twist_ghost_color.get( ) );
+ 		if( g_menu.main.players.chams_local_scope.get( ) && player->m_bIsScoped( ) )
+ 			SetAlpha( 0.5f );
+ 
+diff --git a/chams.h b/chams.h
+index d8328a5..354bafa 100644
+--- a/chams.h
++++ b/chams.h
+@@ -23,6 +23,7 @@ public:
+ 	bool OverridePlayer( int index );
+ 	bool GenerateHistoryMatrix( int index, BoneArray* out );
+ 	void RenderHistoryChams( int index );
++	void RenderLocalYaw( Player* player, float yaw, Color color );
+ 	bool DrawModel( uintptr_t ctx, const DrawModelState_t& state, const ModelRenderInfo_t& info, matrix3x4_t* bone );
+ 	void SceneEnd( );
+ 
+diff --git a/client.cpp b/client.cpp
+index 977632d..f7180a0 100644
+--- a/client.cpp
++++ b/client.cpp
+@@ -81,6 +81,7 @@ void Client::OnPaint( ) {
+ 
+ 	// menu goes last.
+ 	g_gui.think( );
++	g_resolver.UpdateOverride( );
+ }
+ 
+ void Client::OnMapload( ) {
+@@ -271,6 +272,7 @@ void Client::DoMove( ) {
+ 
+ 	// run antiaims.
+ 	g_hvh.AntiAim( );
++	g_hvh.ApplyFakeLastMove( );
+ 	g_hvh.UpdateTwist( );
+ }
+ 
+diff --git a/hvh.cpp b/hvh.cpp
+index f4a03ef..5107ff7 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -180,6 +180,8 @@ void HVH::UpdateManual( ) {
+ 	if( !g_cl.m_local || !g_cl.m_local->alive( ) ) {
+ 		m_manual_player = nullptr;
+ 		m_fake_last_valid = false;
++		m_fake_last_next = 0.f;
++		m_fake_last_command = 0;
+ 		m_manual = {};
+ 		m_manual_down.fill( false );
+ 		return;
+@@ -189,6 +191,8 @@ void HVH::UpdateManual( ) {
+ 		m_manual_player = g_cl.m_local;
+ 		m_manual_spawn = spawn;
+ 		m_fake_last_valid = false;
++		m_fake_last_next = 0.f;
++		m_fake_last_command = 0;
+ 		m_manual = {};
+ 		m_manual_down.fill( false );
+ 	}
+@@ -210,6 +214,33 @@ void HVH::UpdateManual( ) {
+ 	}
+ }
+ 
++void HVH::ApplyFakeLastMove( ) {
++	if( !g_menu.main.antiaim.enable.get( ) || m_yaw <= 0 || !g_menu.main.twist.fake_last_move.get( ) || !m_fake_last_valid ||
++		!g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals || !g_csgo.m_gamerules || g_cl.m_round_end ||
++		g_csgo.m_gamerules->m_bFreezePeriod( ) || ( g_cl.m_flags & FL_FROZEN ) || !( g_cl.m_flags & FL_ONGROUND ) ||
++		( ( g_cl.m_cmd->m_buttons | g_cl.m_buttons ) & ( IN_USE | IN_ATTACK | IN_ATTACK2 | IN_JUMP ) ) ||
++		g_cl.m_weapon_type == WEAPONTYPE_GRENADE || g_cl.m_weapon_type == WEAPONTYPE_C4 || g_movement.m_peek_returning ||
++		g_cl.m_local->m_MoveType( ) != MOVETYPE_WALK || !feature_helpers::is_finite( g_cl.m_speed ) || g_cl.m_speed > 5.f ||
++		!feature_helpers::is_finite( g_csgo.m_globals->m_realtime ) || !feature_helpers::is_finite( m_fake_last_yaw ) ||
++		!feature_helpers::is_finite( g_cl.m_strafe_angles.y ) || std::fabs( g_cl.m_strafe_angles.y ) > 720.f ||
++		!feature_helpers::is_finite( g_cl.m_cmd->m_forward_move ) ||
++		!feature_helpers::is_finite( g_cl.m_cmd->m_side_move ) || std::fabs( g_cl.m_cmd->m_forward_move ) > 0.1f || std::fabs( g_cl.m_cmd->m_side_move ) > 0.1f )
++		return;
++	const int command = g_cl.m_cmd->m_command_number;
++	if( command <= 0 )
++		return;
++	if( command != m_fake_last_command ) {
++		if( g_csgo.m_globals->m_realtime < m_fake_last_next )
++			return;
++		m_fake_last_command = command;
++		m_fake_last_next = g_csgo.m_globals->m_realtime + 0.25f;
++	}
++	const float delta = math::deg_to_rad( g_cl.m_strafe_angles.y - m_fake_last_yaw );
++	g_cl.m_cmd->m_forward_move = std::cos( delta ) * 3.25f;
++	g_cl.m_cmd->m_side_move = std::sin( delta ) * 3.25f;
++	g_cl.m_cmd->m_view_angles.y = m_fake_last_yaw;
++}
++
+ void HVH::DrawManual( ) {
+ 	if( ( !g_menu.main.twist.manual_aa.get( ) && !g_menu.main.twist.fake_last_move.get( ) ) || !g_cl.m_local || !g_cl.m_local->alive( ) )
+ 		return;
+diff --git a/hvh.h b/hvh.h
+index 1a0c065..54434a9 100644
+--- a/hvh.h
++++ b/hvh.h
+@@ -58,6 +58,8 @@ public:
+ 	float m_manual_spawn{};
+ 	float m_fake_last_yaw{};
+ 	bool m_fake_last_valid{};
++	float m_fake_last_next{};
++	int m_fake_last_command{};
+ 
+ public:
+ 	void IdealPitch( );
+@@ -65,6 +67,7 @@ public:
+ 	void AutoDirection( );
+ 	void GetAntiAimDirection( );
+ 	void UpdateManual( );
++	void ApplyFakeLastMove( );
+ 	void DrawManual( );
+     bool DoEdgeAntiAim( Player *player, ang_t &out );
+ 	void DoRealAntiAim( );
+diff --git a/menu.h b/menu.h
+index 29ca666..6e30db0 100644
+--- a/menu.h
++++ b/menu.h
+@@ -2127,6 +2127,11 @@ public:
+  Slider weapon_blend;
+  Checkbox local_flat;
+  Checkbox grenade_warning;
++ Checkbox lby_ghost;
++ Colorpicker lby_ghost_color;
++ Checkbox twist_ghost;
++ Colorpicker twist_ghost_color;
++ Slider ghost_opacity;
+ 
+  void init( ) {
+   SetTitle( XOR( "visual extras" ) );
+@@ -2142,9 +2147,35 @@ public:
+   RegisterElement( &local_flat );
+   grenade_warning.setup( XOR( "nearby grenade warning" ), XOR( "grenade_warning" ) );
+   RegisterElement( &grenade_warning, 1 );
++  lby_ghost.setup( XOR( "local LBY chams" ), XOR( "lby_ghost" ) );
++  RegisterElement( &lby_ghost, 1 );
++  lby_ghost_color.setup( XOR( "LBY color" ), XOR( "lby_ghost_color" ), { 230, 180, 60 } );
++  RegisterElement( &lby_ghost_color, 1 );
++  twist_ghost.setup( XOR( "predicted twist chams" ), XOR( "twist_ghost" ) );
++  RegisterElement( &twist_ghost, 1 );
++  twist_ghost_color.setup( XOR( "twist color" ), XOR( "twist_ghost_color" ), { 80, 190, 240 } );
++  RegisterElement( &twist_ghost_color, 1 );
++  ghost_opacity.setup( XOR( "ghost opacity" ), XOR( "ghost_opacity" ), 10.f, 100.f, true, 0, 45.f, 1.f, XOR( L"%" ) );
++  RegisterElement( &ghost_opacity, 1 );
+  }
+ };
+ 
++class ResolverExtrasTab : public Tab {
++public:
++	Keybind override_key;
++	Dropdown override_mode;
++	Slider override_yaw;
++	void init( ) {
++		SetTitle( XOR( "resolver" ) );
++		override_key.setup( XOR( "override key" ), XOR( "resolver_override_key" ) );
++		RegisterElement( &override_key );
++		override_mode.setup( XOR( "override mode" ), XOR( "resolver_override_mode" ), { XOR( "hold" ), XOR( "toggle" ) } );
++		RegisterElement( &override_mode );
++		override_yaw.setup( XOR( "body yaw offset (all enemies)" ), XOR( "resolver_override_yaw" ), -180.f, 180.f, true, 0, 0.f, 1.f, XOR( L" deg" ) );
++		RegisterElement( &override_yaw );
++	}
++};
++
+ class TwistTab : public Tab {
+ public:
+ 	Checkbox moving_twist;
+@@ -2195,6 +2226,7 @@ public:
+ 	AimbotTab    aimbot;
+ 	AntiAimTab   antiaim;
+ 	TwistTab     twist;
++	ResolverExtrasTab resolver_extra;
+ 
+ 	// visuals.
+ 	PlayersTab	 players;
+@@ -2221,6 +2253,8 @@ public:
+ 
+ 		RegisterTab( &twist );
+ 		twist.init( );
++		RegisterTab( &resolver_extra );
++		resolver_extra.init( );
+ 
+ 		// visuals.
+ 		RegisterTab( &players );
+diff --git a/resolver.cpp b/resolver.cpp
+index 2c43db6..cee0164 100644
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -2,6 +2,12 @@
+ 
+ Resolver g_resolver{};;
+ 
++void Resolver::UpdateOverride( ) {
++	const int key = g_menu.main.resolver_extra.override_key.get( );
++	const bool down = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
++	m_override_active = m_override_key.update( key, static_cast< int >( g_menu.main.resolver_extra.override_mode.get( ) ), down, g_gui.m_open );
++}
++
+ LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
+     LagRecord *first_valid, *current;
+ 
+@@ -127,6 +133,9 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+ 	else if( record->m_mode == Modes::RESOLVE_AIR )
+ 		ResolveAir( data, record );
+ 
++	if( m_override_active && feature_helpers::is_finite( record->m_body ) && std::fabs( record->m_body ) <= 720.f )
++		record->m_eye_angles.y = record->m_body + anti_aim_options::custom_offset( g_menu.main.resolver_extra.override_yaw.get( ) );
++
+ 	// normalize the eye angles, doesn't really matter but its clean.
+ 	math::NormalizeAngle( record->m_eye_angles.y );
+ }
+diff --git a/resolver.h b/resolver.h
+index 818bd35..f7f41b5 100644
+--- a/resolver.h
++++ b/resolver.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "resolver_controls.h"
+ 
+ class ShotRecord;
+ 
+@@ -16,6 +17,9 @@ public:
+ 	};
+ 
+ public:
++	resolver_controls::key_state m_override_key{};
++	bool m_override_active{};
++	void UpdateOverride( );
+ 	LagRecord* FindIdealRecord( AimPlayer* data );
+ 	LagRecord* FindLastRecord( AimPlayer* data );
+ 	float GetAwayAngle( LagRecord* record );

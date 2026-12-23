@@ -15,6 +15,7 @@ struct sample {
 
 struct result {
 	float feet_yaw, yaw_max;
+	float yaw_min{};
 };
 
 struct tracker {
@@ -70,7 +71,7 @@ inline bool simulate( const sample& s, result& out ) {
 		const float difference = normalize( target - feet );
 		feet = normalize( feet + std::clamp( difference, -rate, rate ) );
 	}
-	out = { feet, maximum };
+	out = { feet, maximum, minimum };
 	return true;
 }
 
@@ -86,6 +87,19 @@ inline bool select_yaw( float target, float real_feet, const result& predicted, 
 	const float width = predicted.yaw_max - 1.f;
 	out = normalize( delta > 0.f ? ( direction > 0.f ? predicted.feet_yaw + width : real_feet - width ) :
 		( direction > 0.f ? real_feet + width : predicted.feet_yaw - width ) );
+	return true;
+}
+
+// Choose a bounded edge of the predicted standing animation range.
+inline bool select_standing_yaw( const result& predicted, int side, float strength, float& out ) {
+	if( !feature_helpers::is_finite( predicted.feet_yaw ) || !feature_helpers::is_finite( predicted.yaw_max ) ||
+		!feature_helpers::is_finite( predicted.yaw_min ) || !feature_helpers::is_finite( strength ) ||
+		std::fabs( predicted.feet_yaw ) > 720.f || predicted.yaw_max <= 1.f || predicted.yaw_max > 180.f ||
+		predicted.yaw_min >= -1.f || predicted.yaw_min < -180.f || ( side != -1 && side != 1 ) )
+		return false;
+	const float fraction = std::clamp( strength, 0.f, 100.f ) / 100.f;
+	const float range = side > 0 ? predicted.yaw_max - 1.f : -predicted.yaw_min - 1.f;
+	out = normalize( predicted.feet_yaw + static_cast< float >( side ) * range * fraction );
 	return true;
 }
 

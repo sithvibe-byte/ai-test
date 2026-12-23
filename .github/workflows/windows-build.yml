@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Test visual and prediction helpers
         run: |
-          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test; do
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test; do
             g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
             "/tmp/${test}"
           done
@@ -49,7 +49,9 @@ jobs:
           $hitchanceExe = Join-Path $env:RUNNER_TEMP 'hitchance-math-test.exe'
           $networkExe = Join-Path $env:RUNNER_TEMP 'network-history-test.exe'
           $movementExe = Join-Path $env:RUNNER_TEMP 'movement-options-test.exe'
-          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe
+          $resolverExe = Join-Path $env:RUNNER_TEMP 'resolver-controls-test.exe'
+          $rotationExe = Join-Path $env:RUNNER_TEMP 'chams-rotation-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe
           & cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -74,6 +76,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0007-movement-manual.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0008-animation-resolver-chams.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0009-standing-twist-mouse-resolver.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/resolver_controls.h" upstream/resolver_controls.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/chams_rotation.h" upstream/chams_rotation.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/movement_options.h" upstream/movement_options.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/network_history.h" upstream/network_history.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/hitchance_math.h" upstream/hitchance_math.h

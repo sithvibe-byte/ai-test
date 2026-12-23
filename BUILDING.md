@@ -42,7 +42,23 @@ Fake latency uses recorded incoming sequences without crossing a reliable-state 
 
 Hold the `automatic peek` key to record a position; after a shot, movement returns toward that position while the key remains held. A circle marks the position. Return movement does not navigate around obstacles. The `directional auto-strafe` option uses movement input and requires automatic strafe to be enabled.
 
-The `twist` tab has manual direction toggles with on-screen arrows. Choose custom binds or movement keys; tapping a direction toggles it and double-tapping selects the direction used by the experimental fake last-move option for standing LBY updates. These controls require anti-aim with a yaw mode enabled.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4b209151e115ecee4d1f0ef2cf054c8d3e249edb78799464aa0d7fe2cb6a8fe1 -->
+
+The `twist` tab has manual direction toggles with on-screen arrows. Choose custom binds or movement keys; tapping a direction toggles it and double-tapping selects the direction used by the experimental fake last-move option. When idle on the ground, it issues a small periodic movement pulse toward the chosen angle. These controls require anti-aim with a yaw mode enabled. The `visual extras` tab has local LBY and predicted twist ghosts; twist prediction requires moving twist to be enabled.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:17b4d17d1e6611bcc61283d19448d6497cbcc882981bdc4bd671d501b5af5312 -->
+
+The experimental standing twist has selectable side and strength. Enable anti-aim, a standing yaw mode and fake yaw; it leaves scheduled LBY updates and fake last-move pulses in control. Its effectiveness requires in-game testing.
+
+The `resolver` override key supports hold or toggle mode. It selects the eligible enemy closest to the crosshair and uses the last horizontal mouse movement to choose the side of the configured body-yaw offset. A mouse movement is needed before the override applies; records update on later network updates. Target priority evaluates all eligible players, and head-target hitchance counts head hits. Enemy animation reconstruction retains its saved records but restores the live player eye angles and poses afterward. These changes need in-game verification.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The patch also fixes standing resolver feedback, prediction input guards and the original hitchance calculation, which counted 256 spread seeds against a 255-seed threshold.
 
