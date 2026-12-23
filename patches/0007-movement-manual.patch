@@ -1,0 +1,411 @@
+diff --git a/client.cpp b/client.cpp
+index e032a16..977632d 100644
+--- a/client.cpp
++++ b/client.cpp
+@@ -70,6 +70,8 @@ void Client::OnPaint( ) {
+ 	g_csgo.m_engine->GetScreenSize( m_width, m_height );
+ 
+ 	// render stuff.
++	g_movement.DrawPeekMarker( );
++	g_hvh.DrawManual( );
+ 	g_visuals.think( );
+ 	g_grenades.paint( );
+ 	g_notify.think( );
+@@ -179,6 +181,7 @@ void Client::DoMove( ) {
+ 	penetration::PenetrationOutput_t tmp_pen_data{ };
+ 
+ 	// run movement code before input prediction.
++	g_hvh.UpdateManual( );
+ 	g_movement.JumpRelated( );
+ 	g_movement.Strafe( );
+ 	g_movement.FakeWalk( );
+@@ -264,6 +267,7 @@ void Client::DoMove( ) {
+ 
+ 	// run aimbot.
+ 	g_aimbot.think( );
++	g_movement.NotePeekShot( );
+ 
+ 	// run antiaims.
+ 	g_hvh.AntiAim( );
+@@ -322,8 +326,11 @@ void Client::OnTick( CUserCmd* cmd ) {
+ 	StartMove( cmd );
+ 
+ 	// not much more to do here.
+-	if( !m_processing )
++	if( !m_processing ) {
++		g_movement.ResetPeek( );
++		g_hvh.UpdateManual( );
+ 		return;
++	}
+ 
+ 	// save the original state of players.
+ 	BackupPlayers( false );
+diff --git a/hvh.cpp b/hvh.cpp
+index 85c2872..f4a03ef 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -176,7 +176,62 @@ void HVH::AutoDirection( ) {
+ 	}
+ }
+ 
++void HVH::UpdateManual( ) {
++	if( !g_cl.m_local || !g_cl.m_local->alive( ) ) {
++		m_manual_player = nullptr;
++		m_fake_last_valid = false;
++		m_manual = {};
++		m_manual_down.fill( false );
++		return;
++	}
++	const float spawn = g_cl.m_local->m_flSpawnTime( );
++	if( m_manual_player != g_cl.m_local || m_manual_spawn != spawn ) {
++		m_manual_player = g_cl.m_local;
++		m_manual_spawn = spawn;
++		m_fake_last_valid = false;
++		m_manual = {};
++		m_manual_down.fill( false );
++	}
++	const int keys[ 4 ] = { g_menu.main.twist.manual_left.get( ), g_menu.main.twist.manual_right.get( ),
++		g_menu.main.twist.manual_back.get( ), g_menu.main.twist.manual_forward.get( ) };
++	const int buttons[ 4 ] = { IN_MOVELEFT, IN_MOVERIGHT, IN_BACK, IN_FORWARD };
++	const bool enabled = g_menu.main.twist.manual_aa.get( ) || g_menu.main.twist.fake_last_move.get( );
++	for( int i = 0; i < 4; ++i ) {
++		const bool down = g_menu.main.twist.manual_source.get( ) == 1 ? ( g_cl.m_buttons & buttons[ i ] ) != 0 :
++			( keys[ i ] > 0 && keys[ i ] <= 0xfe && g_input.GetKeyState( keys[ i ] ) );
++		if( enabled && !g_gui.m_open && down && !m_manual_down[ i ] ) {
++			const auto dir = static_cast< movement_options::direction >( i + 1 );
++			if( m_manual.tap( dir, g_csgo.m_globals->m_realtime ) ) {
++				m_fake_last_yaw = math::NormalizedAngle( g_cl.m_view_angles.y + movement_options::direction_offset( dir ) );
++				m_fake_last_valid = true;
++			}
++		}
++		m_manual_down[ i ] = down;
++	}
++}
++
++void HVH::DrawManual( ) {
++	if( ( !g_menu.main.twist.manual_aa.get( ) && !g_menu.main.twist.fake_last_move.get( ) ) || !g_cl.m_local || !g_cl.m_local->alive( ) )
++		return;
++	const int x = g_cl.m_width / 2, y = g_cl.m_height / 2;
++	auto color = [ this ]( movement_options::direction d ) {
++		return m_manual.active == d ? Color{ 90, 200, 240, 255 } : Color{ 150, 150, 150, 120 };
++	};
++	render::line( x - 38, y, x - 28, y - 6, color( movement_options::left ) );
++	render::line( x - 38, y, x - 28, y + 6, color( movement_options::left ) );
++	render::line( x + 38, y, x + 28, y - 6, color( movement_options::right ) );
++	render::line( x + 38, y, x + 28, y + 6, color( movement_options::right ) );
++	render::line( x, y + 38, x - 6, y + 28, color( movement_options::back ) );
++	render::line( x, y + 38, x + 6, y + 28, color( movement_options::back ) );
++	render::line( x, y - 38, x - 6, y - 28, color( movement_options::forward ) );
++	render::line( x, y - 38, x + 6, y - 28, color( movement_options::forward ) );
++}
++
+ void HVH::GetAntiAimDirection( ) {
++	if( g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none ) {
++		m_direction = math::NormalizedAngle( g_cl.m_view_angles.y + movement_options::direction_offset( m_manual.active ) );
++		return;
++	}
+ 	// edge aa.
+ 	if( g_menu.main.antiaim.edge.get( ) && g_cl.m_local->m_vecVelocity( ).length( ) < 320.f ) {
+ 
+@@ -424,13 +479,14 @@ void HVH::DoRealAntiAim( ) {
+ 		// set the yaw to the direction before applying any other operations.
+ 		g_cl.m_cmd->m_view_angles.y = m_direction;
+ 
+-		bool stand = g_menu.main.antiaim.body_fake_stand.get( ) > 0 && m_mode == AntiAimMode::STAND;
++		const bool fake_last = g_menu.main.twist.fake_last_move.get( ) && m_fake_last_valid;
++		bool stand = ( g_menu.main.antiaim.body_fake_stand.get( ) > 0 || fake_last ) && m_mode == AntiAimMode::STAND;
+ 		bool air = g_menu.main.antiaim.body_fake_air.get( ) > 0 && m_mode == AntiAimMode::AIR;
+ 
+ 		// one tick before the update.
+ 		if( stand && !g_cl.m_lag && g_csgo.m_globals->m_curtime >= ( g_cl.m_body_pred - g_cl.m_anim_frame ) && g_csgo.m_globals->m_curtime < g_cl.m_body_pred ) {
+ 			// z mode.
+-			if( g_menu.main.antiaim.body_fake_stand.get( ) == 4 )
++			if( !fake_last && g_menu.main.antiaim.body_fake_stand.get( ) == 4 )
+ 				g_cl.m_cmd->m_view_angles.y -= 90.f;
+ 		}
+ 
+@@ -438,7 +494,9 @@ void HVH::DoRealAntiAim( ) {
+ 		if( !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred && ( stand || air ) ) {
+ 			// there will be an lbyt update on this tick.
+ 			if( stand ) {
+-				switch( g_menu.main.antiaim.body_fake_stand.get( ) ) {
++				if( fake_last )
++					g_cl.m_cmd->m_view_angles.y = m_fake_last_yaw;
++				else switch( g_menu.main.antiaim.body_fake_stand.get( ) ) {
+ 
+ 					// left.
+ 				case 1:
+diff --git a/hvh.h b/hvh.h
+index 3cfb960..1a0c065 100644
+--- a/hvh.h
++++ b/hvh.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "twist_math.h"
++#include "movement_options.h"
+ 
+ class AdaptiveAngle {
+ public:
+@@ -51,12 +52,20 @@ public:
+ 	float  m_view;
+ 
+ 	twist_math::tracker m_twist{};
++	movement_options::manual_state m_manual{};
++	std::array< bool, 4 > m_manual_down{};
++	Player* m_manual_player{};
++	float m_manual_spawn{};
++	float m_fake_last_yaw{};
++	bool m_fake_last_valid{};
+ 
+ public:
+ 	void IdealPitch( );
+ 	void AntiAimPitch( );
+ 	void AutoDirection( );
+ 	void GetAntiAimDirection( );
++	void UpdateManual( );
++	void DrawManual( );
+     bool DoEdgeAntiAim( Player *player, ang_t &out );
+ 	void DoRealAntiAim( );
+ 	void DoFakeAntiAim( );
+diff --git a/menu.h b/menu.h
+index 14d90a6..29ca666 100644
+--- a/menu.h
++++ b/menu.h
+@@ -768,6 +768,7 @@ public:
+ 	Checkbox bhop;
+ 	Checkbox airduck;
+ 	Checkbox autostrafe;
++	Checkbox directional_strafe;
+ 	Keybind  cstrafe;
+ 	Keybind  astrafe;
+ 	Keybind  zstrafe;
+@@ -788,6 +789,8 @@ public:
+ 
+ 		autostrafe.setup( XOR( "automatic strafe" ), XOR( "autostrafe" ) );
+ 		RegisterElement( &autostrafe );
++		directional_strafe.setup( XOR( "directional auto-strafe" ), XOR( "directional_strafe" ) );
++		RegisterElement( &directional_strafe );
+ 
+ 		cstrafe.setup( XOR( "c-strafe" ), XOR( "cstrafe" ) );
+ 		RegisterElement( &cstrafe );
+@@ -2149,6 +2152,13 @@ public:
+ 	Slider distortion_amount;
+ 	Slider distortion_period;
+ 	Slider lby_offset;
++	Checkbox manual_aa;
++	Checkbox fake_last_move;
++	Dropdown manual_source;
++	Keybind manual_left;
++	Keybind manual_right;
++	Keybind manual_back;
++	Keybind manual_forward;
+ 
+ 	void init( ) {
+ 		SetTitle( XOR( "twist" ) );
+@@ -2162,6 +2172,20 @@ public:
+ 		RegisterElement( &distortion_period );
+ 		lby_offset.setup( XOR( "LBY custom / jitter" ), XOR( "lby_offset" ), -180.f, 180.f, true, 0, 110.f, 1.f, XOR( L" deg" ) );
+ 		RegisterElement( &lby_offset, 1 );
++		manual_aa.setup( XOR( "manual directions" ), XOR( "manual_aa" ) );
++		RegisterElement( &manual_aa );
++		fake_last_move.setup( XOR( "fake last move (experimental)" ), XOR( "fake_last_move" ) );
++		RegisterElement( &fake_last_move );
++		manual_source.setup( XOR( "direction keys" ), XOR( "manual_source" ), { XOR( "custom binds" ), XOR( "movement keys" ) } );
++		RegisterElement( &manual_source, 1 );
++		manual_left.setup( XOR( "manual left" ), XOR( "manual_left" ) );
++		RegisterElement( &manual_left, 1 );
++		manual_right.setup( XOR( "manual right" ), XOR( "manual_right" ) );
++		RegisterElement( &manual_right, 1 );
++		manual_back.setup( XOR( "manual back" ), XOR( "manual_back" ) );
++		RegisterElement( &manual_back, 1 );
++		manual_forward.setup( XOR( "manual forward" ), XOR( "manual_forward" ) );
++		RegisterElement( &manual_forward, 1 );
+ 	}
+ };
+ 
+diff --git a/movement.cpp b/movement.cpp
+index 6e48b30..b947440 100644
+--- a/movement.cpp
++++ b/movement.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "movement_options.h"
+ 
+ Movement g_movement{ };;
+ 
+@@ -30,6 +31,14 @@ void Movement::Strafe( ) {
+ 	if( ( g_cl.m_buttons & IN_SPEED ) || !( g_cl.m_buttons & IN_JUMP ) || ( g_cl.m_flags & FL_ONGROUND ) )
+ 		return;
+ 
++	const bool align = g_input.GetKeyState( g_menu.main.movement.astrafe.get( ) );
++	const bool circle = g_input.GetKeyState( g_menu.main.movement.cstrafe.get( ) );
++	const bool zigzag = g_input.GetKeyState( g_menu.main.movement.zstrafe.get( ) );
++	if( !align && !circle && !zigzag && !g_menu.main.movement.autostrafe.get( ) )
++		return;
++	const float input_forward = g_cl.m_cmd->m_forward_move;
++	const float input_side = g_cl.m_cmd->m_side_move;
++
+ 	// get networked velocity ( maybe absvelocity better here? ).
+ 	// meh, should be predicted anyway? ill see.
+ 	velocity = g_cl.m_local->m_vecVelocity( );
+@@ -38,8 +47,10 @@ void Movement::Strafe( ) {
+ 	m_speed = velocity.length_2d( );
+ 
+ 	// compute the ideal strafe angle for our velocity.
+-	m_ideal = ( m_speed > 0.f ) ? math::rad_to_deg( std::asin( 15.f / m_speed ) ) : 90.f;
+-	m_ideal2 = ( m_speed > 0.f ) ? math::rad_to_deg( std::asin( 30.f / m_speed ) ) : 90.f;
++	if( !feature_helpers::is_finite( m_speed ) )
++		return;
++	m_ideal = ( m_speed > 0.f ) ? math::rad_to_deg( std::asin( std::min( 1.f, 15.f / m_speed ) ) ) : 90.f;
++	m_ideal2 = ( m_speed > 0.f ) ? math::rad_to_deg( std::asin( std::min( 1.f, 30.f / m_speed ) ) ) : 90.f;
+ 
+ 	// some additional sanity.
+ 	math::clamp( m_ideal, 0.f, 90.f );
+@@ -63,7 +74,7 @@ void Movement::Strafe( ) {
+ 	g_cl.m_cmd->m_forward_move = 0.f;
+ 
+ 	// do allign strafer.
+-	if( g_input.GetKeyState( g_menu.main.movement.astrafe.get( ) ) ) {
++	if( align ) {
+ 		float angle = std::max( m_ideal2, 4.f );
+ 
+ 		if( angle > m_ideal2 && !( m_strafe_index % 5 ) )
+@@ -80,7 +91,7 @@ void Movement::Strafe( ) {
+ 	}
+ 
+ 	// do ciclestrafer
+-	else if( g_input.GetKeyState( g_menu.main.movement.cstrafe.get( ) ) ) {
++	else if( circle ) {
+ 		// if no duck jump.
+ 		if( !g_menu.main.movement.airduck.get( ) ) {
+ 			// crouch to fit into narrow areas.
+@@ -91,7 +102,7 @@ void Movement::Strafe( ) {
+ 		return;
+ 	}
+ 
+-	else if( g_input.GetKeyState( g_menu.main.movement.zstrafe.get( ) ) ) {
++	else if( zigzag ) {
+ 		float freq = ( g_menu.main.movement.z_freq.get( ) * 0.2f ) * g_csgo.m_globals->m_realtime;
+ 
+ 		// range [ 1, 100 ], aka grenerates a factor.
+@@ -103,6 +114,9 @@ void Movement::Strafe( ) {
+ 	if( !g_menu.main.movement.autostrafe.get( ) )
+ 		return;
+ 
++	if( g_menu.main.movement.directional_strafe.get( ) )
++		g_cl.m_cmd->m_view_angles.y += movement_options::input_yaw_offset( input_forward, input_side );
++
+ 	// get our viewangle change.
+ 	delta = math::NormalizedAngle( g_cl.m_cmd->m_view_angles.y - m_old_yaw );
+ 
+@@ -398,25 +412,69 @@ void Movement::FixMove( CUserCmd *cmd, const ang_t &wish_angles ) {
+ 	cmd->m_buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT );
+ }
+ 
+-void Movement::AutoPeek( ) {
+-	// set to invert if we press the button.
+-	if( g_input.GetKeyState( g_menu.main.movement.autopeek.get( ) ) ) {
+-		if( g_cl.m_old_shot )
+-			m_invert = true;
+-
+-		vec3_t move{ g_cl.m_cmd->m_forward_move, g_cl.m_cmd->m_side_move, 0.f };
++void Movement::ResetPeek( ) {
++	m_peek_active = false;
++	m_peek_returning = false;
++	m_peek_player = nullptr;
++}
+ 
+-		if( m_invert ) {
+-			move *= -1.f;
+-			g_cl.m_cmd->m_forward_move = move.x;
+-			g_cl.m_cmd->m_side_move = move.y;
++void Movement::AutoPeek( ) {
++	const int key = g_menu.main.movement.autopeek.get( );
++	const bool held = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
++	if( !held || !g_cl.m_local || !g_cl.m_local->alive( ) ) {
++		ResetPeek( );
++	}
++	else {
++		const float spawn = g_cl.m_local->m_flSpawnTime( );
++		if( !m_peek_active || m_peek_player != g_cl.m_local || m_peek_spawn != spawn ) {
++			m_peek_start = g_cl.m_local->m_vecOrigin( );
++			m_peek_player = g_cl.m_local;
++			m_peek_spawn = spawn;
++			m_peek_active = true;
++			m_peek_returning = false;
++		}
++		if( m_peek_returning ) {
++			// Return in world space, regardless of the current view or input.
++			g_cl.m_cmd->m_view_angles = g_cl.m_view_angles;
++			const vec3_t delta = m_peek_start - g_cl.m_local->m_vecOrigin( );
++			const auto move = movement_options::return_move( delta.x, delta.y, g_cl.m_view_angles.y );
++			if( move.forward == 0.f && move.side == 0.f )
++				QuickStop( );
++			else {
++				g_cl.m_cmd->m_forward_move = move.forward;
++				g_cl.m_cmd->m_side_move = move.side;
++			}
++			return;
+ 		}
+ 	}
++	if( g_aimbot.m_stop )
++		QuickStop( );
++}
+ 
+-	else m_invert = false;
++void Movement::NotePeekShot( ) {
++	if( !m_peek_active || !g_cl.m_weapon_fire || !g_cl.m_weapon ||
++		g_cl.m_weapon_type == WEAPONTYPE_GRENADE || g_cl.m_weapon_type == WEAPONTYPE_C4 )
++		return;
++	if( ( g_cl.m_cmd->m_buttons & IN_ATTACK ) ||
++		( ( g_cl.m_weapon_id == REVOLVER || g_cl.m_weapon_type == WEAPONTYPE_KNIFE ) && ( g_cl.m_cmd->m_buttons & IN_ATTACK2 ) ) )
++		m_peek_returning = true;
++}
+ 
+-	if( g_aimbot.m_stop ) {
+-		Movement::QuickStop( );
++void Movement::DrawPeekMarker( ) {
++	if( !m_peek_active || !g_cl.m_local || !g_cl.m_local->alive( ) || m_peek_player != g_cl.m_local )
++		return;
++	const int key = g_menu.main.movement.autopeek.get( );
++	if( key <= 0 || key > 0xfe || !g_input.GetKeyState( key ) )
++		return;
++	constexpr int segments = 48;
++	for( int i = 0; i < segments; ++i ) {
++		const float a = math::pi_2 * i / segments;
++		const float b = math::pi_2 * ( i + 1 ) / segments;
++		vec3_t p1{ m_peek_start.x + std::cos( a ) * 18.f, m_peek_start.y + std::sin( a ) * 18.f, m_peek_start.z + 2.f };
++		vec3_t p2{ m_peek_start.x + std::cos( b ) * 18.f, m_peek_start.y + std::sin( b ) * 18.f, m_peek_start.z + 2.f };
++		vec2_t v1, v2;
++		if( render::WorldToScreen( p1, v1 ) && render::WorldToScreen( p2, v2 ) )
++			render::line( v1, v2, { 90, 190, 240, 220 } );
+ 	}
+ }
+ 
+diff --git a/movement.h b/movement.h
+index 238f7ca..7c39ec0 100644
+--- a/movement.h
++++ b/movement.h
+@@ -21,7 +21,11 @@ public:
+ 	int    m_strafe_index;
+ 	float  m_old_yaw;
+ 	float  m_circle_yaw;
+-	bool   m_invert;
++	bool   m_peek_active{};
++	bool   m_peek_returning{};
++	vec3_t m_peek_start{};
++	Player* m_peek_player{};
++	float m_peek_spawn{};
+ 
+ public:
+ 	void JumpRelated( );
+@@ -31,6 +35,9 @@ public:
+ 	bool WillCollide( float time, float step );
+ 	void FixMove( CUserCmd* cmd, const ang_t& old_angles );
+ 	void AutoPeek( );
++	void NotePeekShot( );
++	void ResetPeek( );
++	void DrawPeekMarker( );
+ 	void QuickStop( );
+ 	void FakeWalk( );
+ };

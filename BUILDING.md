@@ -10,7 +10,13 @@
 
 # Windows test build
 
-The workflow builds the supplied [Supremacy source](https://github.com/simv0lofficial/supremacy-12.04.2018) at revision `05f689fee7aa08d7416b4cc7e3f838aa0869536d`, applying this repository’s patches. It runs helper tests and compiles Release x86 using Visual Studio 2022.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:69451e7b8cdc4702e24e8978cf658a19249a103c72108903edd2eb0ff814d58a -->
+
+The workflow builds the supplied [Supremacy source](https://github.com/simv0lofficial/supremacy-12.04.2018) at revision `05f689fee7aa08d7416b4cc7e3f838aa0869536d`, applying this repository’s patches. It runs helper tests and compiles Release x86 using Visual Studio 2022. Hook registration requires the 32-bit MSVC-compatible member-function pointer layout; the build rejects incompatible layouts. Avoid using MinGW cross-builds for game testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 1. Commit and push the changes on task branch `coderabbit/csgo-practice-visuals/cf4aed1e`.
 2. Open **Actions → Windows x86 test build**, and select the run for that push.
@@ -24,7 +30,25 @@ The `players` tab groups ESP choices in one multiselect. Choose a feature and te
 
 The `twist` tab provides optional experimental moving twist and a hold key for forced real-yaw oscillation, with amount and period controls. Anti-aim and a yaw mode must be enabled for the key to work. Stand and air fake body menus include jitter and custom offsets, configured in the `twist` tab. The provided files contain distortion configuration names but no complete distortion implementation, so the key uses a bounded oscillation rather than claiming to reproduce that source.
 
-The patch also fixes standing resolver feedback, prediction input guards and the original hitchance calculation, which counted 256 spread seeds against a 255-seed threshold. This remains a test build: game behavior and the experimental anti-aim have not been validated in game, the requested twist resolver is not implemented, and no performance comparison with the original has been established.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:89df505a554efa6a0abe43546138a2eed6cc161a263a0dcdd9f18ca07dc37a81 -->
+
+Fake latency uses recorded incoming sequences without crossing a reliable-state change; it may add less latency when suitable history is unavailable. While it is active, the engine schedules events normally instead of forcing all pending events immediately. Enemy history chams draw a valid recorded pose and work independently of normal enemy chams.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:46508896113d9052749eb19d83a0355061de40506fe2fbc5a8f22db913df9b28 -->
+
+Hold the `automatic peek` key to record a position; after a shot, movement returns toward that position while the key remains held. A circle marks the position. Return movement does not navigate around obstacles. The `directional auto-strafe` option uses movement input and requires automatic strafe to be enabled.
+
+The `twist` tab has manual direction toggles with on-screen arrows. Choose custom binds or movement keys; tapping a direction toggles it and double-tapping selects the direction used by the experimental fake last-move option for standing LBY updates. These controls require anti-aim with a yaw mode enabled.
+
+The patch also fixes standing resolver feedback, prediction input guards and the original hitchance calculation, which counted 256 spread seeds against a 255-seed threshold.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 --> This remains a test build: game behavior and the experimental anti-aim have not been validated in game, the requested twist resolver is not implemented, and no performance comparison with the original has been established.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
