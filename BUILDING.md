@@ -162,7 +162,13 @@ The experimental `family moving twist` option uses the supplied recovered walkin
 
 The resolver recognizes a recent observed body-yaw update on continuous grounded records. Firing yaw and the manual override retain priority; behavior and accuracy require game testing.
 
-For broken lag compensation, prediction blends the last two turn rates when three recent movement records agree on turn direction. Penetration accounts for heavy armor head damage, uses the forward ray for player clipping, and stops when a wall exit is invalid. These changes require in-game testing.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1a3792a9753c6c52e45c98b957e482e3044646181f754f8e43af8a248f4f31ba -->
+
+For broken lag compensation, prediction blends the last two turn rates when three recent movement records agree on turn direction. Predicted records are kept separate from saved network records, and an additional jump is inferred only after a recent observed landing. Random fake lag chooses one choke target per sent burst and respects the configured and engine limits. Penetration accounts for heavy armor head damage, uses the forward ray for player clipping, and stops when a wall exit is invalid. These changes require in-game testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

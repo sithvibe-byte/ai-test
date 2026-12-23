@@ -1,0 +1,151 @@
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -39,11 +39,11 @@
+ 	backup.m_velocity = m_player->m_vecVelocity( );
+ 	backup.m_abs_velocity = m_player->m_vecAbsVelocity( );
+ 	backup.m_flags = m_player->m_fFlags( );
+-	backup.m_eflags = m_player->m_iEFlags( );
+ 	backup.m_duck = m_player->m_flDuckAmount( );
+ 	backup.m_body = m_player->m_flLowerBodyYawTarget( );
+ 	backup.m_eye_angles = m_player->m_angEyeAngles( );
+     backup.m_abs_angles = m_player->GetAbsAngles( );
++	backup.m_eflags = m_player->m_iEFlags( );
+ 	m_player->GetPoseParameters( backup.m_poses );
+ 	m_player->GetAnimLayers( backup.m_layers );
+ 
+@@ -187,7 +187,6 @@
+ 	m_player->m_vecVelocity( ) = backup.m_velocity;
+ 	m_player->m_vecAbsVelocity( ) = backup.m_abs_velocity;
+ 	m_player->m_fFlags( ) = backup.m_flags;
+-	m_player->m_iEFlags( ) = backup.m_eflags;
+ 	m_player->m_flDuckAmount( ) = backup.m_duck;
+ 	m_player->m_flLowerBodyYawTarget( ) = backup.m_body;
+ 	m_player->m_angEyeAngles( ) = backup.m_eye_angles;
+@@ -195,6 +194,7 @@
+ 	m_player->SetAbsOrigin( backup.m_abs_origin );
+     m_player->SetAbsAngles( backup.m_abs_angles );
+ 	m_player->SetAnimLayers( backup.m_layers );
++	m_player->m_iEFlags( ) = backup.m_eflags;
+ 
+ 	// restore globals.
+ 	g_csgo.m_globals->m_curtime = curtime;
+@@ -207,16 +207,12 @@
+ 
+ 	// if this happens, delete all the lagrecords.
+ 	if ( reset ) {
+-		player->m_bClientSideAnimation( ) = true;
+-		g_hooks.m_UpdateClientSideAnimation( player );
+         this->reset( );
+ 		return;
+ 	}
+ 
+-	// just disable anim if this is the case.
++	// Leave live animations to the engine while not processing.
+ 	if ( disable ) {
+-		player->m_bClientSideAnimation( ) = true;
+-		g_hooks.m_UpdateClientSideAnimation( player );
+ 		return;
+ 	}
+ 
+@@ -829,6 +825,8 @@
+ 
+ 			// side is more optimal then center.
+ 			points.push_back( { center.x, center.y, center.z + d1 } );
++			// The center can remain hittable when the preferred side is blocked.
++			points.push_back( center );
+ 
+ 			if ( g_menu.main.aimbot.multipoint.get( 3 ) ) {
+ 				// get point offset relative to center point
+@@ -869,12 +867,16 @@
+ 		// compute raw center point.
+ 		vec3_t center = ( bbox->m_mins + bbox->m_maxs ) / 2.f;
+ 
+-		// head has 5 points.
++		// Head center and optional multipoints.
+ 		if ( index == HITBOX_HEAD ) {
+ 			// add center.
+ 			points.push_back( center );
+ 
+ 			if ( g_menu.main.aimbot.multipoint.get( 0 ) ) {
++				// Also sample the two endpoints of the head capsule.
++				points.push_back( bbox->m_mins );
++				points.push_back( bbox->m_maxs );
++
+ 				// rotation matrix 45 degrees.
+ 				// https://math.stackexchange.com/questions/383321/rotating-x-y-points-45-degrees
+ 				// std::cos( deg_to_rad( 45.f ) )
+--- a/bonesetup.cpp
++++ b/bonesetup.cpp
+@@ -58,6 +58,7 @@
+ 	backup_angles  = target->GetAbsAngles( );
+ 	target->GetPoseParameters( backup_poses );
+ 	target->GetAnimLayers( backup_layers );
++    const int saved_eflags = target->m_iEFlags( );
+ 
+     const int saved_effects = target->m_fEffects( );
+ 	// set non interpolated data.
+@@ -81,6 +82,7 @@
+ 	target->SetAbsAngles( backup_angles );
+ 	target->SetPoseParameters( backup_poses );
+ 	target->SetAnimLayers( backup_layers );
++    target->m_iEFlags( ) = saved_eflags;
+ 
+ 	// revert to old game behavior.
+ 	m_running = false;
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -402,11 +402,11 @@
+ 	backup.curtime   = g_csgo.m_globals->m_curtime;
+ 	backup.frametime = g_csgo.m_globals->m_frametime;
+ 	backup.flags     = player->m_fFlags( );
+-	backup.eflags    = player->m_iEFlags( );
+ 	backup.velocity  = player->m_vecAbsVelocity( );
+     const ang_t saved_angles = player->GetAbsAngles( );
+     const vec3_t saved_origin = player->m_vecOrigin( );
+     const vec3_t saved_abs_origin = player->GetAbsOrigin( );
++    backup.eflags = player->m_iEFlags( );
+     const vec3_t saved_net_velocity = player->m_vecVelocity( );
+     float saved_poses[ 24 ];
+     C_AnimationLayer saved_layers[ 13 ];
+@@ -452,7 +452,6 @@
+ 
+ 	// restore player data.
+ 	player->m_fFlags( )         = backup.flags;
+-	player->m_iEFlags( )        = backup.eflags;
+ 	player->m_vecAbsVelocity( ) = backup.velocity;
+     player->m_vecVelocity( ) = saved_net_velocity;
+     player->m_vecOrigin( ) = saved_origin;
+@@ -460,4 +459,5 @@
+     player->SetAbsAngles( saved_angles );
+     player->SetPoseParameters( saved_poses );
+     player->SetAnimLayers( saved_layers );
++    player->m_iEFlags( ) = backup.eflags;
+ }
+\ No newline at end of file
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -9,7 +9,7 @@
+     BoneArray m_bones[ 128 ];
+     BoneArray* m_bone_pointer{};
+     Player* m_owner{};
+-    int m_bone_count{}, m_readable{}, m_writable{};
++    int m_bone_count{}, m_readable{}, m_writable{}, m_eflags{};
+     ulong_t m_counter{};
+     float m_setup_time{};
+     bool m_valid{}, m_bones_valid{};
+@@ -38,6 +38,7 @@
+         m_maxs = player->m_vecMaxs( );
+         m_abs_origin = player->GetAbsOrigin( );
+         m_abs_ang = player->GetAbsAngles( );
++        m_eflags = player->m_iEFlags( );
+         m_owner = player;
+         m_valid = true;
+     }
+@@ -49,6 +50,7 @@
+         player->m_vecMaxs( ) = m_maxs;
+         if ( player->GetAbsAngles( ) != m_abs_ang ) player->SetAbsAngles( m_abs_ang );
+         if ( player->GetAbsOrigin( ) != m_abs_origin ) player->SetAbsOrigin( m_abs_origin );
++        player->m_iEFlags( ) = m_eflags;
+         auto& cache = player->m_BoneCache( );
+         auto& accessor = player->m_BoneAccessor( );
+         if ( m_bones_valid && cache.m_pCachedBones == m_bone_pointer && accessor.m_pBones == m_bone_pointer && cache.m_CachedBoneCount == m_bone_count ) {

@@ -25,6 +25,15 @@ jobs:
             "/tmp/${test}"
           done
 
+      - name: Test fake lag and prediction integration
+        run: |
+          set -e
+          git -c core.autocrlf=false clone --no-checkout https://github.com/simv0lofficial/supremacy-12.04.2018.git "$RUNNER_TEMP/fakelag-upstream"
+          git -C "$RUNNER_TEMP/fakelag-upstream" -c core.autocrlf=false checkout --detach 05f689fee7aa08d7416b4cc7e3f838aa0869536d
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do git -C "$RUNNER_TEMP/fakelag-upstream" apply "$patch"; done
+          cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
+          python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+
   build:
     needs: unit-tests
     runs-on: windows-2022
@@ -124,6 +133,10 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0026-onetap-legacy-antiaim.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0027-local-movement-packet-timing.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0028-player-render-and-aim-points.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0029-fakelag-prediction-consistency.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h
