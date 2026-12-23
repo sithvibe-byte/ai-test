@@ -102,13 +102,31 @@ The `resolver` override key supports hold or toggle mode. It selects the eligibl
 
 <!-- coderabbit-ai-generated-section:v1:0e21243b3982eaffd4d9af499d6c57adc483cb092fd5f430f87b320db33daae4 -->
 
-Resolver shot feedback waits briefly for hurt events and uses a snapshot of the shot record. It only counts a resolver miss when the recorded trajectory reaches the target, and ignores stale player or resolver states. Recent confirmed head angles can be reused while the body angle stays similar. Short-lag firing records preserve the received firing yaw unless manual override is active. Anti-aim respects manual directions and skips ladders and noclip. These are unverified gameplay changes; a hit registration or performance gain is not established.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8f21a9e205ffd42c5d2861d7b867cae1e4adf2e36c73ee0fc3070168f0f0e553 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:dfbd8ea3aa6a47cf0cb8c49cd1feb9b25b6fe6ec97251a44bb5b1b2f0cf5c68e -->
+
+The replacement resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. It detects alternating network yaw patterns, keeps feedback for their phases separate, and can reuse a consistent recent moving offset. Confirmed head hits and plausible head misses provide short-lived feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. These are heuristic estimates and have not been validated in-game. Anti-aim respects manual directions and skips ladders and noclip.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:d590a5712d93e52ce2487495bebdf9bcaa39c79145af3e705a2ed4afc745a222 -->
 
-Enemy rendering uses normal client interpolation and animation updates. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live behavior and resolver accuracy still require in-game verification.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:50a4d37e9fda34775f0dc00eeb4333639f0e6def7522923013e2481d0cb56ad2 -->
+
+Enemy rendering uses normal client interpolation and animation updates. Player backups restore the saved interpolated position, and historical bone builds preserve the live render cache or invalidate it for rebuilding if the cache changes. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live behavior and resolver accuracy still require in-game verification.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The experimental `family moving twist` option uses the supplied recovered walking-yaw calculation with this project’s estimated feet and local animation update delta. It requires anti-aim, fake yaw and a walking yaw mode. Its range and clamp controls are in the `twist` tab. When enabled it takes precedence over the other moving-twist options. The supplied anti-aim reconstruction has missing functions and is not a full port.
 
@@ -136,7 +154,13 @@ The patch also fixes standing resolver feedback, prediction input guards and the
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-<!-- /coderabbit-ai-generated:v1 --> This remains a test build: game behavior and the experimental anti-aim have not been validated in game, the requested twist resolver is not implemented, and no performance comparison with the original has been established.
+<!-- /coderabbit-ai-generated:v1 --> <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0eec4b05e5eca52cad93a609e0007a875485eaae2d7bbeb0c4e713e9faadcd48 -->
+
+This remains a test build: game behavior, the experimental anti-aim and twist resolution have not been validated in game, and no performance comparison with the original has been established.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

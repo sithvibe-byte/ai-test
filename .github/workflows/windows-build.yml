@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - name: Test visual and prediction helpers
         run: |
-          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test; do
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test adaptive_resolver_test bone_cache_isolation_test; do
             g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
             "/tmp/${test}"
           done
@@ -58,7 +58,9 @@ jobs:
           $gkAnimationExe = Join-Path $env:RUNNER_TEMP 'gk-animation-test.exe'
           $feedbackExe = Join-Path $env:RUNNER_TEMP 'resolver-feedback-test.exe'
           $reconstructionExe = Join-Path $env:RUNNER_TEMP 'animation-reconstruction-test.exe'
-          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitscan_math_test.cpp /Fe:"{10}" && "{10}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\skin_catalog_test.cpp /Fe:"{11}" && "{11}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_options_test.cpp /Fe:"{12}" && "{12}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\multipoint_math_test.cpp /Fe:"{13}" && "{13}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_animation_test.cpp /Fe:"{14}" && "{14}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_feedback_test.cpp /Fe:"{15}" && "{15}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\animation_reconstruction_test.cpp /Fe:"{16}" && "{16}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe, $hitscanExe, $catalogExe, $gkExe, $multipointExe, $gkAnimationExe, $feedbackExe, $reconstructionExe
+          $adaptiveExe = Join-Path $env:RUNNER_TEMP 'adaptive-resolver-test.exe'
+          $boneCacheExe = Join-Path $env:RUNNER_TEMP 'bone-cache-isolation-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitscan_math_test.cpp /Fe:"{10}" && "{10}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\skin_catalog_test.cpp /Fe:"{11}" && "{11}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_options_test.cpp /Fe:"{12}" && "{12}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\multipoint_math_test.cpp /Fe:"{13}" && "{13}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_animation_test.cpp /Fe:"{14}" && "{14}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_feedback_test.cpp /Fe:"{15}" && "{15}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\animation_reconstruction_test.cpp /Fe:"{16}" && "{16}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\adaptive_resolver_test.cpp /Fe:"{17}" && "{17}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\bone_cache_isolation_test.cpp /Fe:"{18}" && "{18}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe, $hitscanExe, $catalogExe, $gkExe, $multipointExe, $gkAnimationExe, $feedbackExe, $reconstructionExe, $adaptiveExe, $boneCacheExe
           & cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -107,6 +109,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0019-prediction-damage.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0020-adaptive-resolver.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0021-interpolated-render-state.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0022-ladder-hitbox-selection.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/adaptive_resolver.h" upstream/adaptive_resolver.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/animation_reconstruction.h" upstream/animation_reconstruction.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/resolver_feedback.h" upstream/resolver_feedback.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/gk_options.h" upstream/gk_options.h

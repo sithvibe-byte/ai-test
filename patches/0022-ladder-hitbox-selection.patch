@@ -1,0 +1,145 @@
+diff --git a/movement.cpp b/movement.cpp
+--- a/movement.cpp
++++ b/movement.cpp
+@@ -4,7 +4,7 @@
+ Movement g_movement{ };;
+ 
+ void Movement::JumpRelated( ) {
+-	if( g_cl.m_local->m_MoveType( ) == MOVETYPE_NOCLIP )
++	if( g_cl.m_local->m_MoveType( ) == MOVETYPE_NOCLIP || g_cl.m_local->m_MoveType( ) == MOVETYPE_LADDER )
+ 		return;
+ 
+ 	if( ( g_cl.m_cmd->m_buttons & IN_JUMP ) && !( g_cl.m_flags & FL_ONGROUND ) ) {
+@@ -370,18 +370,21 @@
+ 		cmd->m_forward_move = dir.x;
+ 		cmd->m_side_move = dir.y;
+ 
+-		// set new button flags.
+-		if( cmd->m_forward_move > 200.f )
++		// Preserve jump and other inputs while replacing only movement direction flags.
++		cmd->m_buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT );
++		if( cmd->m_forward_move > 0.01f )
+ 			cmd->m_buttons |= IN_FORWARD;
+ 
+-		else if( cmd->m_forward_move < -200.f )
++		else if( cmd->m_forward_move < -0.01f )
+ 			cmd->m_buttons |= IN_BACK;
+ 
+-		if( cmd->m_side_move > 200.f )
++		if( cmd->m_side_move > 0.01f )
+ 			cmd->m_buttons |= IN_MOVERIGHT;
+ 
+-		else if( cmd->m_side_move < -200.f )
++		else if( cmd->m_side_move < -0.01f )
+ 			cmd->m_buttons |= IN_MOVELEFT;
++
++		return;
+ 	}
+ 
+ 	// we are moving normally.
+@@ -419,6 +422,10 @@
+ }
+ 
+ void Movement::AutoPeek( ) {
++	if( g_cl.m_local && g_cl.m_local->m_MoveType( ) == MOVETYPE_LADDER ) {
++		ResetPeek( );
++		return;
++	}
+ 	const int key = g_menu.main.movement.autopeek.get( );
+ 	const bool held = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
+ 	if( !held || !g_cl.m_local || !g_cl.m_local->alive( ) ) {
+@@ -479,6 +486,9 @@
+ }
+ 
+ void Movement::QuickStop( ) {
++	if( g_cl.m_local->m_MoveType( ) == MOVETYPE_LADDER )
++		return;
++
+ 	// convert velocity to angular momentum.
+ 	ang_t angle;
+ 	math::VectorAngles( g_cl.m_local->m_vecVelocity( ), angle );
+@@ -504,6 +514,9 @@
+ }
+ 
+ void Movement::FakeWalk( ) {
++	if( g_cl.m_local->m_MoveType( ) == MOVETYPE_LADDER )
++		return;
++
+ 	vec3_t velocity{ g_cl.m_local->m_vecVelocity( ) };
+ 	int    ticks{ }, max{ 14 };
+ 
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -329,7 +329,7 @@
+     const bool allow_head = history ? g_menu.main.aimbot.hitbox_history.get( 0 ) : g_menu.main.aimbot.hitbox.get( 0 );
+ 
+ 	// standing.
+-	if( record->m_velocity.length_2d( ) == 0.f ) {
++	if( ( record->m_flags & FL_ONGROUND ) && record->m_velocity.length_2d( ) == 0.f ) {
+ 		size_t iter = 0;
+ 
+ 		while( m_prefer_stand.size( ) > 2 )
+@@ -756,7 +756,7 @@
+ 	return false;
+ }
+ 
+-bool AimPlayer::SetupHitboxPoints( LagRecord *record, BoneArray *bones, int index, std::vector< vec3_t > &points ) {
++bool AimPlayer::SetupHitboxPoints( LagRecord *record, BoneArray *bones, int index, std::vector< vec3_t > &points, int &hitgroup ) {
+ 	// reset points.
+ 	points.clear( );
+ 
+@@ -772,10 +772,16 @@
+ 	if ( !set )
+ 		return false;
+ 
++	if ( index < 0 || index >= set->m_hitboxes )
++		return false;
++
+ 	mstudiobbox_t *bbox = set->GetHitbox( index );
+-	if ( !bbox )
++	if ( !bbox || bbox->m_bone < 0 || bbox->m_bone >= 128 )
+ 		return false;
+ 
++	// Use this model's hitgroup instead of assuming the hitbox layout.
++	hitgroup = bbox->m_group;
++
+ 	// get hitbox scales.
+ 	float scale = g_menu.main.aimbot.scale.get( ) / 100.f;
+ 
+@@ -999,8 +1005,9 @@
+ 	for ( const auto &it : m_hitboxes ) {
+ 		done = false;
+ 
+-		// setup points on hitbox.
+-		if ( !SetupHitboxPoints( record, record->m_bones, it.m_index, points ) )
++		// Set up points and capture the hitgroup belonging to this hitbox.
++		int expected_hitgroup = HITGROUP_GENERIC;
++		if ( !SetupHitboxPoints( record, record->m_bones, it.m_index, points, expected_hitgroup ) )
+ 			continue;
+ 
+ 		// iterate points on hitbox.
+@@ -1025,8 +1032,9 @@
+ 			// we can hit p!
+ 			if ( penetration::run( &in, &out ) ) {
+ 
+-				// nope we did not hit head..
+-				if ( it.m_index == HITBOX_HEAD && out.m_hitgroup != HITGROUP_HEAD )
++				// A point can be blocked by another body part. Respect the selected region.
++				// Zeus damage is deliberately reported as generic by penetration::run.
++				if ( out.m_hitgroup != ( g_cl.m_weapon_id == ZEUS ? HITGROUP_GENERIC : expected_hitgroup ) )
+ 					continue;
+ 
+ 				// prefered hitbox, just stop now.
+diff --git a/aimbot.h b/aimbot.h
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -69,7 +69,7 @@
+ 	void OnNetUpdate( Player* player );
+ 	void OnRoundStart( Player* player );
+ 	void SetupHitboxes( LagRecord* record, bool history );
+-	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points );
++	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points, int& hitgroup );
+ 	bool GetBestAimPosition( vec3_t& aim, float& damage, int& hitgroup, LagRecord* record );
+ 
+ public:

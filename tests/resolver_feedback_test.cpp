@@ -18,23 +18,4 @@ int main() {
     assert(!plausible_impact(std::numeric_limits<float>::quiet_NaN(),100.f));
     assert(reliable_shot(true,1,false,90.f)); assert(!reliable_shot(true,2,false,90.f));
     assert(!reliable_shot(true,1,true,90.f)); assert(!reliable_shot(true,1,false,std::numeric_limits<float>::quiet_NaN()));
-    assert(observed_body_update(-179.f,179.f,10.1f,10.f,true,true,false));
-    assert(!observed_body_update(-179.5f,179.5f,10.1f,10.f,true,true,false));
-    assert(!observed_body_update(90.f,0.f,10.36f,10.f,true,true,false));
-    assert(!observed_body_update(90.f,0.f,10.f,10.f,true,true,false));
-    assert(!observed_body_update(90.f,0.f,10.1f,10.f,false,true,false));
-    assert(!observed_body_update(90.f,0.f,10.1f,10.f,true,false,false));
-    assert(!observed_body_update(90.f,0.f,10.1f,10.f,true,true,true));
-    assert(!observed_body_update(std::numeric_limits<float>::quiet_NaN(),0.f,10.1f,10.f,true,true,false));
-    assert(!observed_body_update(90.f,0.f,std::numeric_limits<float>::infinity(),10.f,true,true,false));
-    angle_memory memory; float learned=0.f;
-    memory.remember(190.f,175.f,10.f);
-    assert(memory.recall(-175.f,12.f,learned) && learned==-170.f);
-    memory.remember(50.f,175.f,9.f); assert(memory.recall(-175.f,12.f,learned) && learned==-170.f);
-    assert(!memory.recall(-120.f,12.f,learned));
-    assert(!memory.recall(175.f,13.1f,learned));
-    assert(!memory.recall(175.f,9.9f,learned));
-    memory.clear(); assert(!memory.recall(175.f,10.f,learned));
-    assert(movement_mode(true,false,.2f)); assert(!movement_mode(true,true,.2f));
-    assert(!movement_mode(false,false,10.f)); assert(!movement_mode(true,false,.1f));
 }
