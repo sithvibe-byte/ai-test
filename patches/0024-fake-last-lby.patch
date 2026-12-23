@@ -1,0 +1,124 @@
+diff --git a/hvh.cpp b/hvh.cpp
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -182,8 +182,7 @@
+ 		m_manual_player = nullptr;
+ 		m_fake_last_valid = false;
+ 		m_gk_last_valid = false;
+-		m_fake_last_next = 0.f;
+-		m_fake_last_command = 0;
++		m_fake_last_schedule = {};
+ 		m_manual = {};
+ 		m_manual_down.fill( false );
+ 		return;
+@@ -194,8 +193,7 @@
+ 		m_manual_spawn = spawn;
+ 		m_fake_last_valid = false;
+ 		m_gk_last_valid = false;
+-		m_fake_last_next = 0.f;
+-		m_fake_last_command = 0;
++		m_fake_last_schedule = {};
+ 		m_manual = {};
+ 		m_manual_down.fill( false );
+ 	}
+@@ -211,6 +209,7 @@
+ 			if( m_manual.tap( dir, g_csgo.m_globals->m_realtime ) ) {
+ 				m_fake_last_yaw = math::NormalizedAngle( g_cl.m_view_angles.y + movement_options::direction_offset( dir ) );
+ 				m_fake_last_valid = true;
++				m_fake_last_schedule = {};
+ 			}
+ 		}
+ 		m_manual_down[ i ] = down;
+@@ -218,7 +217,9 @@
+ }
+ 
+ void HVH::ApplyFakeLastMove( ) {
+-	if( !g_menu.main.antiaim.enable.get( ) || m_yaw <= 0 || !g_menu.main.twist.fake_last_move.get( ) || !m_fake_last_valid ||
++	if( !g_menu.main.antiaim.enable.get( ) || !m_gk_can_record || m_mode != AntiAimMode::STAND || m_yaw <= 0 ||
++		!g_menu.main.twist.fake_last_move.get( ) || !m_fake_last_valid || !g_cl.m_packet || !g_cl.m_final_packet ||
++		( g_menu.main.antiaim.fake_yaw.get( ) && *g_cl.m_packet && *g_cl.m_final_packet ) ||
+ 		!g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals || !g_csgo.m_gamerules || g_cl.m_round_end ||
+ 		g_csgo.m_gamerules->m_bFreezePeriod( ) || ( g_cl.m_flags & FL_FROZEN ) || !( g_cl.m_flags & FL_ONGROUND ) ||
+ 		( ( g_cl.m_cmd->m_buttons | g_cl.m_buttons ) & ( IN_USE | IN_ATTACK | IN_ATTACK2 | IN_JUMP ) ) ||
+@@ -229,18 +230,15 @@
+ 		!feature_helpers::is_finite( g_cl.m_cmd->m_forward_move ) ||
+ 		!feature_helpers::is_finite( g_cl.m_cmd->m_side_move ) || std::fabs( g_cl.m_cmd->m_forward_move ) > 0.1f || std::fabs( g_cl.m_cmd->m_side_move ) > 0.1f )
+ 		return;
+-	const int command = g_cl.m_cmd->m_command_number;
+-	if( command <= 0 )
++	if( !movement_options::schedule_fake_last( m_fake_last_schedule, g_cl.m_cmd->m_command_number,
++		g_csgo.m_globals->m_realtime, g_csgo.m_globals->m_curtime, g_cl.m_body_pred,
++		g_cl.m_anim_frame, g_csgo.m_globals->m_interval, g_menu.main.antiaim.body_fake_stand.get( ) > 0 ) )
+ 		return;
+-	if( command != m_fake_last_command ) {
+-		if( g_csgo.m_globals->m_realtime < m_fake_last_next )
+-			return;
+-		m_fake_last_command = command;
+-		m_fake_last_next = g_csgo.m_globals->m_realtime + 0.25f;
+-	}
+ 	const float delta = math::deg_to_rad( g_cl.m_strafe_angles.y - m_fake_last_yaw );
+-	g_cl.m_cmd->m_forward_move = std::cos( delta ) * 3.25f;
+-	g_cl.m_cmd->m_side_move = std::sin( delta ) * 3.25f;
++	// Crouching reduces movement input; use a slightly larger pulse so it can register.
++	const float pulse = ( ( g_cl.m_flags & FL_DUCKING ) || ( g_cl.m_cmd->m_buttons & IN_DUCK ) ) ? 24.f : 12.f;
++	g_cl.m_cmd->m_forward_move = std::cos( delta ) * pulse;
++	g_cl.m_cmd->m_side_move = std::sin( delta ) * pulse;
+ 	g_cl.m_cmd->m_view_angles.y = m_fake_last_yaw;
+ }
+ 
+@@ -551,19 +549,18 @@
+ 		// set the yaw to the direction before applying any other operations.
+ 		g_cl.m_cmd->m_view_angles.y = m_direction;
+ 
+-		const bool fake_last = g_menu.main.twist.fake_last_move.get( ) && m_fake_last_valid;
+-		bool stand = ( g_menu.main.antiaim.body_fake_stand.get( ) > 0 || fake_last ) && m_mode == AntiAimMode::STAND;
++		bool stand = g_menu.main.antiaim.body_fake_stand.get( ) > 0 && m_mode == AntiAimMode::STAND;
+ 		bool air = g_menu.main.antiaim.body_fake_air.get( ) > 0 && m_mode == AntiAimMode::AIR;
+ 
+         float timed_yaw{};
+-        const bool gk_timed = stand && !fake_last && g_menu.main.antiaim.body_fake_stand.get( ) == 7 &&
++        const bool gk_timed = stand && g_menu.main.antiaim.body_fake_stand.get( ) == 7 &&
+             !g_cl.m_lag && m_gk_last_valid && gk_options::suppression( g_csgo.m_globals->m_curtime,
+                 g_cl.m_body_pred, g_csgo.m_globals->m_interval, m_gk_last_move, timed_yaw );
+ 
+ 		// one tick before the update.
+ 		if( stand && !g_cl.m_lag && g_csgo.m_globals->m_curtime >= ( g_cl.m_body_pred - g_cl.m_anim_frame ) && g_csgo.m_globals->m_curtime < g_cl.m_body_pred ) {
+ 			// z mode.
+-			if( !fake_last && g_menu.main.antiaim.body_fake_stand.get( ) == 4 )
++			if( g_menu.main.antiaim.body_fake_stand.get( ) == 4 )
+ 				g_cl.m_cmd->m_view_angles.y -= 90.f;
+ 		}
+ 
+@@ -573,9 +570,7 @@
+ 		else if( !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred && ( stand || air ) ) {
+ 			// there will be an lbyt update on this tick.
+ 			if( stand ) {
+-				if( fake_last )
+-					g_cl.m_cmd->m_view_angles.y = m_fake_last_yaw;
+-				else switch( g_menu.main.antiaim.body_fake_stand.get( ) ) {
++				switch( g_menu.main.antiaim.body_fake_stand.get( ) ) {
+ 
+ 					// left.
+ 				case 1:
+@@ -938,7 +933,7 @@
+ 	// On standing real commands, select an edge of the predicted foot-yaw range.
+ 	const bool real_standing = g_menu.main.antiaim.fake_yaw.get( ) && ( !*g_cl.m_packet || !*g_cl.m_final_packet );
+ 	const bool lby_update = !g_cl.m_lag && g_csgo.m_globals->m_curtime >= g_cl.m_body_pred &&
+-		( g_menu.main.antiaim.body_fake_stand.get( ) > 0 || ( g_menu.main.twist.fake_last_move.get( ) && m_fake_last_valid ) );
++		g_menu.main.antiaim.body_fake_stand.get( ) > 0;
+ 	if( g_menu.main.twist.standing_twist.get( ) && m_mode == AntiAimMode::STAND && m_yaw > 0 &&
+ 		real_standing && !manual_direction && !lby_update && !g_cl.m_lag ) {
+ 		const int command = g_cl.m_cmd->m_command_number;
+diff --git a/hvh.h b/hvh.h
+--- a/hvh.h
++++ b/hvh.h
+@@ -62,8 +62,7 @@
+ 	bool m_gk_can_record{};
+ 	float m_fake_last_yaw{};
+ 	bool m_fake_last_valid{};
+-	float m_fake_last_next{};
+-	int m_fake_last_command{};
++	movement_options::fake_last_schedule m_fake_last_schedule{};
+ 
+ public:
+ 	void IdealPitch( );

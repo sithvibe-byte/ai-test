@@ -26,6 +26,25 @@ inline float input_yaw_offset(float forward, float side) {
         (forward == 0.f && side == 0.f)) return 0.f;
     return -std::atan2(side, forward) * 57.29577951308232f;
 }
+// Leave time for the moving update and a complete standing LBY cycle.
+struct fake_last_schedule { int command{}; float next_time{}; };
+inline bool schedule_fake_last(fake_last_schedule& state, int command, float now, float predicted_time,
+                               float body_update, float anim_frame, float interval, bool body_fake) {
+    if (command <= 0 || !feature_helpers::is_finite(now) || !feature_helpers::is_finite(state.next_time) ||
+        !feature_helpers::is_finite(predicted_time) || !feature_helpers::is_finite(body_update) ||
+        !feature_helpers::is_finite(anim_frame) || anim_frame < 0.f || anim_frame > 1.f ||
+        !feature_helpers::is_finite(interval) || interval <= 0.f || interval > .1f) return false;
+    // Do not replace the configured LBY update, including its preparation window.
+    const float margin = std::max(anim_frame, interval * 3.f);
+    if (body_fake && predicted_time >= body_update - margin) return false;
+    if (state.command == command) return true;
+    if (now < state.next_time) return false;
+    const float next = now + 1.5f;
+    if (!feature_helpers::is_finite(next)) return false;
+    state.command = command;
+    state.next_time = next;
+    return true;
+}
 struct move {float forward, side;};
 inline move return_move(float dx, float dy, float view_yaw) {
     if (!feature_helpers::is_finite(dx) || !feature_helpers::is_finite(dy) ||

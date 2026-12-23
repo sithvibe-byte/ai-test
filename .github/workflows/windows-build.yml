@@ -117,6 +117,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0023-weapon-spread.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0024-fake-last-lby.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/adaptive_resolver.h" upstream/adaptive_resolver.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/animation_reconstruction.h" upstream/animation_reconstruction.h

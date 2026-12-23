@@ -46,7 +46,13 @@ Hold the `automatic peek` key to record a position; after a shot, movement retur
 
 <!-- coderabbit-ai-generated-section:v1:4b209151e115ecee4d1f0ef2cf054c8d3e249edb78799464aa0d7fe2cb6a8fe1 -->
 
-The `twist` tab has manual direction toggles with on-screen arrows. Choose custom binds or movement keys; tapping a direction toggles it and double-tapping selects the direction used by the experimental fake last-move option. When idle on the ground, it issues a small periodic movement pulse toward the chosen angle. These controls require anti-aim with a yaw mode enabled. The `visual extras` tab has local LBY and predicted twist ghosts; twist prediction requires moving twist to be enabled.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:15540dcb084ef30d17a1e2575e2746d44113a4ea601b77cbbb02b71bb95f1d34 -->
+
+The `twist` tab has manual direction toggles with on-screen arrows. Choose custom binds or movement keys; tapping a direction toggles it and double-tapping selects the direction used by the experimental fake last-move option. When idle on the ground, it issues a small, spaced movement pulse toward the chosen angle on a real-yaw command and yields to scheduled LBY updates. Enable a standing fake-body mode for its LBY behavior. These controls require anti-aim with a yaw mode enabled. The `visual extras` tab has local LBY and predicted twist ghosts; twist prediction requires moving twist to be enabled. Fake last-move timing and effect need in-game testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
