@@ -93,6 +93,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0013-gk-last-moving-capture.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0014-msvc-include-order.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/gk_options.h" upstream/gk_options.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/multipoint_math.h" upstream/multipoint_math.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/skin_catalog.h" upstream/skin_catalog.h
@@ -106,6 +108,28 @@ jobs:
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/anti_aim_options.h" upstream/anti_aim_options.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/feature_helpers.h" upstream/feature_helpers.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/twist_math.h" upstream/twist_math.h
+
+      - name: Verify project include order
+        shell: pwsh
+        run: |
+          $sources = @(Get-ChildItem upstream -File -Filter '*.cpp')
+          if ($sources.Count -eq 0) { throw 'No C++ source files found.' }
+          foreach ($source in $sources) {
+            $firstInclude = Get-Content $source.FullName | Where-Object { $_ -match '^\s*#\s*include\s*[<"]' } | Select-Object -First 1
+            if ($firstInclude -notmatch '^\s*#\s*include\s*"includes\.h"') {
+              throw "includes.h must be the first include in $($source.Name)."
+            }
+          }
+          $projectHeader = @(Get-Content upstream/includes.h)
+          $firstIncludeIndex = -1
+          $compatibilityIndex = -1
+          for ($i = 0; $i -lt $projectHeader.Count; $i++) {
+            if ($firstIncludeIndex -lt 0 -and $projectHeader[$i] -match '^\s*#\s*include\b') { $firstIncludeIndex = $i }
+            if ($compatibilityIndex -lt 0 -and $projectHeader[$i] -match '^\s*#\s*define\s+_SILENCE_CXX17_OLD_ALLOCATOR_MEMBERS_DEPRECATION_WARNING\b') { $compatibilityIndex = $i }
+          }
+          if ($compatibilityIndex -lt 0 -or $firstIncludeIndex -lt 0 -or $compatibilityIndex -gt $firstIncludeIndex) {
+            throw 'Visual Studio compatibility settings must precede standard headers.'
+          }
 
       - name: Build with Visual Studio
         shell: pwsh
