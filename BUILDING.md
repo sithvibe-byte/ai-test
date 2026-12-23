@@ -20,7 +20,15 @@ The workflow builds the supplied [Supremacy source](https://github.com/simv0loff
 
 1. Commit and push the changes on task branch `coderabbit/csgo-practice-visuals/cf4aed1e`.
 2. Open **Actions → Windows x86 test build**, and select the run for that push.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:adfb22636ac2830493e0c046864740824d9f7250d6c0648268dc5bb370eb3985 -->
+
 3. If the run succeeds, download the `supremacy-2018-win32-test` artifact. Share the run log if it fails.
+
+Press **Insert** to open the menu. Choose a section on the left and a tab across the top; use the arrows at the bottom to navigate pages. Long dropdown lists have their own previous and next controls. Click a color swatch, then choose a color. Existing configuration keys remain the same.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

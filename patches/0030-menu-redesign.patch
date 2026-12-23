@@ -1,0 +1,1716 @@
+--- a/element.h
++++ b/element.h
+@@ -88,6 +88,7 @@
+ 	}
+ 
+ protected:
++	virtual bool PopupHitTest( const Point& ) const { return false; }
+ 	virtual void draw( )  {};
+ 	virtual void think( ) {};
+ 	virtual void click( ) {};
+--- a/tab.h
++++ b/tab.h
+@@ -14,6 +14,8 @@
+ 
+ private:
+ 	std::string		                   m_title;
++	std::string                        m_display_title;
++	int                                m_category{};
+ 	std::vector< Element* >            m_elements;
+ 	std::array< int, ELEMENT_COLUMNS > m_element_offset;
+ 	Form*				               m_parent;
+@@ -26,6 +28,12 @@
+ 		m_title = title;
+ 	}
+ 
++	// Navigation labels are separate from the titles used by saved configurations.
++	__forceinline void SetNavigation( int category, const std::string& label ) {
++		m_category = category;
++		m_display_title = label;
++	}
++
+ 	// add a new element to the tab.
+ 	__forceinline void RegisterElement( Element* element, size_t col = 0 ) {
+ 		element->m_col = col;
+--- a/form.h
++++ b/form.h
+@@ -19,6 +19,8 @@
+ 	int	                m_y;
+ 	int                 m_width;
+ 	int                 m_height;
++	int                 m_preferred_width{}, m_preferred_height{};
++	int                 m_page{}, m_page_count{ 1 };
+ 	int                 m_tick;
+ 	std::vector< Tab* >	m_tabs;
+ 	Tab*				m_active_tab;
+@@ -33,8 +35,8 @@
+ 	}
+ 
+ 	__forceinline void SetSize( int w, int h ) {
+-		m_width  = w;
+-		m_height = h;
++		m_width = m_preferred_width = w;
++		m_height = m_preferred_height = h;
+ 	}
+ 
+ 	__forceinline void SetToggle( int key ) {
+@@ -72,22 +74,21 @@
+ 		m_open = !m_open;
+ 	}
+ 
+-	// get the click-able area.
+-	__forceinline Rect GetClientRect( ) const {
+-		return { m_x + 6, m_y + 6, m_width - 12, m_height - 12 };
+-	}
+-
+-	__forceinline Rect GetFormRect( ) const {
+-		return { m_x, m_y, m_width, m_height };
+-	}
+-
+-	__forceinline Rect GetTabsRect( ) const {
+-		return { m_x + 20, m_y + 20, 100, m_height - 40 };
+-	}
+-
+-	__forceinline Rect GetElementsRect( ) const {
+-		Rect tabs_area = GetTabsRect( );
+-		return { tabs_area.x + tabs_area.w + 20, m_y + 20, m_width - tabs_area.w - 60, m_height - 40 };
++	// The header is the drag handle; the sidebar and content have their own hit areas.
++	__forceinline Rect GetClientRect( ) const { return { m_x, m_y + 46, m_width, m_height - 46 }; }
++	__forceinline Rect GetFormRect( ) const { return { m_x, m_y, m_width, m_height }; }
++	__forceinline Rect GetTabsRect( ) const { return { m_x + 14, m_y + 82, 126, 6 * 42 }; }
++	__forceinline Rect GetSectionsRect( ) const { return { m_x + 160, m_y + 54, m_width - 178, 32 }; }
++	__forceinline Rect GetElementsRect( ) const { return { m_x + 160, m_y + 96, m_width - 178, m_height - 146 }; }
++	__forceinline Rect GetPreviousPageRect( ) const { return { m_x + m_width - 126, m_y + m_height - 39, 46, 24 }; }
++	__forceinline Rect GetNextPageRect( ) const { return { m_x + m_width - 70, m_y + m_height - 39, 46, 24 }; }
++
++	__forceinline void FitScreen( int width, int height ) {
++		if( width < 320 || height < 240 ) return;
++		m_width = std::min( m_preferred_width, width - 12 );
++		m_height = std::min( m_preferred_height, height - 12 );
++		m_x = std::max( 0, std::min( m_x, width - m_width ) );
++		m_y = std::max( 0, std::min( m_y, height - m_height ) );
+ 	}
+ 
+ public:
+--- a/form.cpp
++++ b/form.cpp
+@@ -1,89 +1,67 @@
+ #include "includes.h"
+ 
+ void Form::draw( ) {
+-	// opacity should reach 1 in 500 milliseconds.
+-	constexpr float frequency = 1.f / 0.5f;
+-
+-	// the increment / decrement per frame.
+-	float step = frequency * g_csgo.m_globals->m_frametime;
+-
+-	// if open		-> increment
+-	// if closed	-> decrement
+-	m_open ? m_opacity += step : m_opacity -= step;
+-
+-	// clamp the opacity.
+-	math::clamp( m_opacity, 0.f, 1.f );
+-
+-	m_alpha = 0xff * m_opacity;
+-	if( !m_alpha )
+-		return;
+-
+-	// get gui color.
+-	Color color = g_gui.m_color;
+-	color.a( ) = m_alpha;
+-
+-	// background.
+-	render::rect_filled( m_x, m_y, m_width, m_height, { 12, 12, 12, m_alpha } );
+-
+-	// border.
+-	render::rect( m_x, m_y, m_width, m_height, { 5, 5, 5, m_alpha } );
+-	render::rect( m_x + 1, m_y + 1, m_width - 2, m_height - 2, { 60, 60, 60, m_alpha } );
+-	render::rect( m_x + 2, m_y + 2, m_width - 4, m_height - 4, { 40, 40, 40, m_alpha } );
+-	render::rect( m_x + 3, m_y + 3, m_width - 6, m_height - 6, { 40, 40, 40, m_alpha } );
+-	render::rect( m_x + 4, m_y + 4, m_width - 8, m_height - 8, { 40, 40, 40, m_alpha } );
+-	render::rect( m_x + 5, m_y + 5, m_width - 10, m_height - 10, { 60, 60, 60, m_alpha } );
+-
+-	// draw tabs if we have any.
+-	if( !m_tabs.empty( ) ) {
+-		// tabs background and border.
+-		Rect tabs_area = GetTabsRect( );
+-
+-		render::rect_filled( tabs_area.x, tabs_area.y, tabs_area.w, tabs_area.h, { 17, 17, 17, m_alpha } );
+-		render::rect( tabs_area.x, tabs_area.y, tabs_area.w, tabs_area.h, { 0, 0, 0, m_alpha } );
+-		render::rect( tabs_area.x + 1, tabs_area.y + 1, tabs_area.w - 2, tabs_area.h - 2, { 48, 48, 48, m_alpha } );
+-
+-		for( size_t i{}; i < m_tabs.size( ); ++i ) {
+-			const auto& t = m_tabs[ i ];
+-
+-			render::menu_shade.string( tabs_area.x + 10, tabs_area.y + 5 + ( i * 16 ),
+-							 t == m_active_tab ? color : Color{ 152, 152, 152, m_alpha },
+-							 t->m_title );
+-		}
+-
+-		// this tab has elements.
+-		if( !m_active_tab->m_elements.empty( ) ) {
+-			// elements background and border.
+-			Rect el = GetElementsRect( );
+-
+-			render::rect_filled( el.x, el.y, el.w, el.h, { 17, 17, 17, m_alpha } );
+-			render::rect( el.x, el.y, el.w, el.h, { 0, 0, 0, m_alpha } );
+-			render::rect( el.x + 1, el.y + 1, el.w - 2, el.h - 2, { 48, 48, 48, m_alpha } );
+-
+-            std::string date = XOR( __DATE__ );
+-
+-			std::string text = tfm::format( XOR( "%s | %s" ), date.c_str( ), g_cl.m_user );
+-			render::menu_shade.string( el.x + el.w - 5, el.y + el.h - 16, { 205, 205, 205, m_alpha }, text, render::ALIGN_RIGHT );
+-
+-			// iterate elements to display.
+-			for( const auto& e : m_active_tab->m_elements ) {
+-
+-				// draw the active element last.
+-				if( !e || ( m_active_element && e == m_active_element ) )
+-					continue;
+-
+-				if( !e->m_show )
+-					continue;
+-
+-				// this element we dont draw.
+-				if( !( e->m_flags & ElementFlags::DRAW ) )
+-					continue;
+-
+-				e->draw( );
+-			}
+-
+-			// we still have to draw one last fucker.
+-			if( m_active_element && m_active_element->m_show )
+-				m_active_element->draw( );
+-		}
+-	}
+-}
+\ No newline at end of file
++    const float step = 2.f * g_csgo.m_globals->m_frametime;
++    m_open ? m_opacity += step : m_opacity -= step;
++    math::clamp( m_opacity, 0.f, 1.f );
++    m_alpha = static_cast< int >( 255.f * m_opacity );
++    if( !m_alpha || !m_active_tab ) return;
++
++    Color accent = g_gui.m_color;
++    accent.a( ) = m_alpha;
++    const Color foreground{ 225, 228, 234, m_alpha };
++    const Color muted{ 145, 151, 164, m_alpha };
++    render::rect_filled( m_x, m_y, m_width, m_height, { 17, 19, 25, m_alpha } );
++    render::rect( m_x, m_y, m_width, m_height, { 63, 68, 79, m_alpha } );
++    render::rect_filled( m_x + 1, m_y + 1, 144, m_height - 2, { 23, 26, 33, m_alpha } );
++    render::rect_filled( m_x + 144, m_y + 1, 1, m_height - 2, { 48, 52, 62, m_alpha } );
++    render::rect_filled( m_x + 14, m_y + 20, 4, 18, accent );
++    render::menu_shade.string( m_x + 25, m_y + 17, foreground, "SUPREMACY" );
++    render::menu.string( m_x + 25, m_y + 33, muted, "CONTROL PANEL" );
++    render::menu.string( m_x + 14, m_y + 66, muted, "SECTIONS" );
++
++    static const char* categories[] = { "AIM", "ANTI-AIM", "VISUALS", "MOVEMENT", "SKINS", "SYSTEM" };
++    Rect sidebar = GetTabsRect( );
++    for( int i = 0; i < 6; ++i ) {
++        const int y = sidebar.y + i * 42;
++        if( m_active_tab->m_category == i ) {
++            render::rect_filled( sidebar.x, y, sidebar.w, 34, { 38, 42, 52, m_alpha } );
++            render::rect_filled( sidebar.x, y + 5, 3, 24, accent );
++        }
++        render::menu.string( sidebar.x + 13, y + 11, m_active_tab->m_category == i ? foreground : muted, categories[ i ] );
++    }
++    render::menu.string( m_x + 18, m_y + m_height - 25, muted, "INSERT  /  CLOSE" );
++
++    Rect sections = GetSectionsRect( );
++    std::vector< Tab* > tabs;
++    for( Tab* tab : m_tabs ) if( tab && tab->m_category == m_active_tab->m_category ) tabs.push_back( tab );
++    render::menu_shade.string( sections.x, m_y + 20, foreground, categories[ m_active_tab->m_category ] );
++    if( !tabs.empty( ) ) for( std::size_t i = 0; i < tabs.size( ); ++i ) {
++        const int x0 = sections.x + static_cast< int >( i ) * sections.w / static_cast< int >( tabs.size( ) );
++        const int x1 = sections.x + static_cast< int >( i + 1 ) * sections.w / static_cast< int >( tabs.size( ) );
++        if( tabs[ i ] == m_active_tab ) render::rect_filled( x0, sections.y + 27, x1 - x0, 2, accent );
++        render::menu.string( x0 + 10, sections.y + 8, tabs[ i ] == m_active_tab ? foreground : muted, tabs[ i ]->m_display_title );
++    }
++
++    Rect area = GetElementsRect( );
++    const int column_width = std::max( 80, ( area.w - 48 ) / 2 );
++    for( int column = 0; column < 2; ++column ) {
++        const int x = area.x + 8 + column * ( column_width + 16 );
++        render::rect_filled( x, area.y, column_width + 16, area.h, { 25, 28, 35, m_alpha } );
++        render::rect( x, area.y, column_width + 16, area.h, { 43, 47, 56, m_alpha } );
++    }
++    for( Element* element : m_active_tab->m_elements ) {
++        if( !element || !element->m_show || element == m_active_element || !( element->m_flags & ElementFlags::DRAW ) ) continue;
++        element->draw( );
++    }
++    render::menu.string( area.x + 8, m_y + m_height - 31, muted,
++        "Page " + std::to_string( m_page + 1 ) + " / " + std::to_string( m_page_count ) );
++    const Rect previous = GetPreviousPageRect( ), next = GetNextPageRect( );
++    render::rect_filled( previous.x, previous.y, previous.w, previous.h, { 35, 39, 48, m_alpha } );
++    render::rect_filled( next.x, next.y, next.w, next.h, { 35, 39, 48, m_alpha } );
++    render::menu.string( previous.x + previous.w / 2, previous.y + 6, m_page > 0 ? foreground : muted, "<", render::ALIGN_CENTER );
++    render::menu.string( next.x + next.w / 2, next.y + 6, m_page + 1 < m_page_count ? foreground : muted, ">", render::ALIGN_CENTER );
++    // Active popups are drawn above the footer and navigation.
++    if( m_active_element && m_active_element->m_show && ( m_active_element->m_flags & ElementFlags::DRAW ) )
++        m_active_element->draw( );
++}
+--- a/gui.cpp
++++ b/gui.cpp
+@@ -1,288 +1,177 @@
+ #include "includes.h"
++#include "menu_layout.h"
+ 
+-GUI	  g_gui{};;
++GUI g_gui{};;
+ Input g_input{};;
+ 
+ void GUI::think( ) {
+-	m_open = false;
++    m_open = false;
++    g_input.update( );
+ 
+-	// update keyboard input.
+-	g_input.update( );
+-
+-	// run bound key callbacks.
+-	if( !m_forms.empty( ) ) {
+-		bool done = false;
+-
+-		for( const auto& f : m_forms ) {
+-			if( !f || f->m_tabs.empty( ) )
+-				continue;
+-
+-			for( const auto& t : f->m_tabs ) {
+-				if( !t || t->m_elements.empty( ) )
+-					continue;
+-
+-				for( const auto& e : t->m_elements ) {
+-					if( !e || e->m_type != ElementTypes::KEYBIND )
+-						continue;
+-
+-					// big cast.
+-					Keybind* k = ( Keybind* )e;
+-
+-					if( k->m_toggle && g_input.GetKeyPress( k->get( ) ) ) {
+-						k->m_toggle( );
+-						done = true;
+-						break;
+-					}	
+-				}
+-
+-				if( done )
+-					break;
+-			}
+-
+-			if( done )
+-				break;
+-		}
+-	}
+-
+-	// sort forms based on last touched tick.
+-	std::sort( m_forms.begin( ), m_forms.end( ), []( Form* a, Form* b ) {
+-		return a->m_tick > b->m_tick;
+-	} );
+-
+-	// update form open states
+-	// iterage forms.
+-	for( const auto& f : m_forms ) {
+-		if( !f )
+-			continue;
+-
+-		if( f->m_key != -1 && g_input.GetKeyPress( f->m_key ) )
+-			f->toggle( );
+-
+-		if( !m_open && f->m_open )
+-			m_open = true;
+-
+-		// if closed, deactivate any active elements.
+-		if( !f->m_open && f->m_active_element )
+-			f->m_active_element = nullptr;
+-	}
+-
+-	// update element visibility.
+-	for( const auto& f : m_forms ) {
+-		if( !f || !f->m_active_tab || f->m_active_tab->m_elements.empty( ) )
+-			continue;
+-
+-		// reset.
+-		f->m_active_tab->m_element_offset.fill( ELEMENT_BORDER );
+-
+-		for( auto& e : f->m_active_tab->m_elements ) {
+-			// default to true.
+-			e->m_show = true;
+-
+-			// this element has show callbacks.
+-			if( e->m_show_callbacks.size( ) ) {
+-
+-				// iterate all callbacks.
+-				for( auto& cb : e->m_show_callbacks ) {
+-
+-					// if one callback evaluates to false.
+-					// set show to false.
+-					if( !cb( ) )
+-						e->m_show = false;
+-				}
+-			}
+-
+-			// this element will be shown, fix its y coordinate.
+-			if( e->m_show ) {
+-				// slight correction.
+-				if( !e->m_use_label )
+-					f->m_active_tab->m_element_offset[ e->m_col ] -= ( ELEMENT_DISTANCE - ELEMENT_COMBINED_DISTANCE );
+-
+-				e->m_pos.y = f->m_active_tab->m_element_offset[ e->m_col ];
+-
+-				// set offset for next element.
+-				f->m_active_tab->m_element_offset[ e->m_col ] += ( ELEMENT_COMBINED_DISTANCE + e->m_base_h );
+-			}
+-		}
+-	}
+-
+-	bool pressed = g_input.GetKeyPress( VK_LBUTTON );
+-	bool down    = g_input.GetKeyState( VK_LBUTTON );
+-
+-	// update mouse pos.
+-	g_csgo.m_input_system->GetCursorPosition( &g_input.m_mouse.x, &g_input.m_mouse.y );
+-
+-	// mouse isnt clamped across multiple displays etc.
+-	math::clamp( g_input.m_mouse.x, 0, g_cl.m_width );
+-	math::clamp( g_input.m_mouse.y, 0, g_cl.m_height );
+-
+-	// we have a form that we are dragging, but mouse1 is not getting held, stop dragging.
+-	if( m_drag_form && !down )
+-		m_drag_form = nullptr;
+-
+-	// we still have a drag form ptr, this means mouse1 hasnt been released, as checked above, change the form coordinates.
+-	if( m_drag_form && down && !pressed ) {
+-		m_drag_form->m_x = g_input.m_mouse.x - m_drag_offset.x;
+-		m_drag_form->m_y = g_input.m_mouse.y - m_drag_offset.y;
+-	}
+-
+-	if( pressed || down ) {
+-		// iterate forms.
+-		for( const auto& f : m_forms ) {
+-			if( !f )
+-				continue;
+-
+-			if( g_input.IsCursorInRect( f->GetFormRect( ) ) ) {
+-				f->m_tick = g_winapi.GetTickCount( );
+-				break;
+-			}
+-		}
+-	}
+-
+-	// re-sort forms based on last touched tick.
+-	std::sort( m_forms.begin( ), m_forms.end( ), []( Form* a, Form* b ) {
+-		return a->m_tick > b->m_tick;
+-	} );
+-
+-	// iterate forms.
+-	for( const auto& f : m_forms ) {
+-		if( !f  || !f->m_open )
+-			continue;
+-
+-		bool element_input{};
+-
+-		Rect cl = f->GetClientRect( );
+-		Rect el = f->GetElementsRect( );
+-
+-		// mouse1 was pressed.
+-		if( pressed ) {
+-			// we are in this form.
+-			if( g_input.IsCursorInRect( f->GetFormRect( ) ) ) {
+-
+-				// we are in the client area, aka, not on the drag handle.
+-				if( g_input.IsCursorInRect( cl ) ) {
+-
+-					Rect tabs_area = f->GetTabsRect( );
+-
+-					if( g_input.IsCursorInRect( tabs_area ) && !f->m_tabs.empty( ) ) {
+-						if( f->m_active_element )
+-							f->m_active_element = nullptr;
+-
+-						// iterate tabs.
+-						for( size_t i{}; i < f->m_tabs.size( ); ++i ) {
+-							const auto& t = f->m_tabs[ i ];
+-
+-							Rect tab{ tabs_area.x, tabs_area.y + ( i * 16 ), tabs_area.w, 16 };
+-
+-							if( g_input.IsCursorInRect( tab ) )
+-								f->m_active_tab = t;
+-						}
+-					}
+-
+-					// to escape these mess of nested conditionals.
+-					else if( g_input.IsCursorInRect( el ) )
+-						element_input = true;
+-				}
+-
+-				// we are within the form but not the client area.
+-				// we must be trying to drag.
+-				else {
+-					// set dragged form.
+-					m_drag_form = f;
+-
+-					// compute drag offset.
+-					m_drag_offset.x = g_input.m_mouse.x - f->m_x;
+-					m_drag_offset.y = g_input.m_mouse.y - f->m_y;
+-
+-					if( f->m_active_element )
+-						f->m_active_element = nullptr;
+-				}
+-			}
+-
+-			// we clicked somewhere in outer space
+-			// unfocus the active element.
+-			else if( f->m_active_element )
+-				f->m_active_element = nullptr;
+-		}
+-
+-		// we have an active element already.
+-		if( f->m_active_element && f->m_active_element->m_show ) {
+-			// call think callback.
+-			f->m_active_element->think( );
+-
+-			// element location.
+-			Rect area{ el.x + f->m_active_element->m_pos.x, el.y + f->m_active_element->m_pos.y, f->m_active_element->m_w, f->m_active_element->m_h };
+-
+-			// nigga we accepin' input.
+-			// so is dis element, and we on it
+-			if( element_input && ( f->m_active_element->m_flags & ElementFlags::CLICK ) && g_input.IsCursorInRect( area ) ) {
+-				// invoke clicky-callback.
+-				f->m_active_element->click( );
+-
+-				if( f->m_active_element->m_flags & ElementFlags::DEACIVATE )
+-					f->m_active_element = nullptr;
+-
+-				// we clicked something with success.
+-				element_input = false;
+-			}
+-		}
+-
+-		// do we have any of deez fuckers?
+-		if( f->m_active_tab && !f->m_active_tab->m_elements.empty( ) ) {
+-			// iterate le elementz.
+-			for( const auto& e : f->m_active_tab->m_elements ) {
+-				// invalid element
+-				// or already handled above.
+-				if( !e || ( f->m_active_element && e == f->m_active_element ) )
+-					continue;
+-
+-				if( !e->m_show )
+-					continue;
+-
+-				e->think( );
+-
+-				Rect area{ el.x + e->m_pos.x, el.y + e->m_pos.y, e->m_w, e->m_h };
+-
+-				// we didnt click anything yet, we can click this, and we are in the correct area.
+-				if( element_input && ( e->m_flags & ElementFlags::CLICK ) && g_input.IsCursorInRect( area ) ) {
+-					// invoke the fuckers click-callback.
+-					e->click( );
+-
+-					// we clicked something.
+-					element_input = false;
+-
+-					// control has the ability to become active.
+-					// i.e popped out
+-					if( e->m_flags & ElementFlags::ACTIVE )
+-						f->m_active_element = e;
+-
+-					// this control cant become active.
+-					else if( f->m_active_element )
+-						f->m_active_element = nullptr;
+-				}
+-			}
+-		}
+-
+-		// we ended up clicking nothing
+-		// nothing matched with a known element.
+-		if( element_input && f->m_active_element )
+-			f->m_active_element = nullptr;
+-	}
+-
+-	// do the rendering.
+-	draw( );
++    // Keybind callbacks continue to work even while the menu is closed.
++    bool done = false;
++    for( const auto& form : m_forms ) {
++        if( !form ) continue;
++        for( const auto& tab : form->m_tabs ) {
++            if( !tab ) continue;
++            for( const auto& element : tab->m_elements ) {
++                if( !element || element->m_type != ElementTypes::KEYBIND ) continue;
++                Keybind* key = static_cast< Keybind* >( element );
++                if( key->m_toggle && g_input.GetKeyPress( key->get( ) ) ) {
++                    key->m_toggle( );
++                    done = true;
++                    break;
++                }
++            }
++            if( done ) break;
++        }
++        if( done ) break;
++    }
++
++    for( const auto& form : m_forms ) {
++        if( !form ) continue;
++        if( form->m_key != -1 && g_input.GetKeyPress( form->m_key ) ) form->toggle( );
++        if( form->m_open ) m_open = true;
++        else form->m_active_element = nullptr;
++        form->FitScreen( g_cl.m_width, g_cl.m_height );
++    }
++
++    auto layout = []( Form* form ) {
++        Tab* tab = form->m_active_tab;
++        if( !tab ) return;
++        const Rect area = form->GetElementsRect( );
++        std::vector< menu_layout::item > entries;
++        entries.reserve( tab->m_elements.size( ) );
++        for( const auto& element : tab->m_elements ) {
++            bool visible = element != nullptr;
++            if( element ) for( const auto& callback : element->m_show_callbacks )
++                if( !callback( ) ) visible = false;
++            const bool attached = element && !element->m_use_label &&
++                ( element->m_type == ElementTypes::SLIDER || element->m_type == ElementTypes::DROPDOWN ||
++                  element->m_type == ElementTypes::MULTI_DROPDOWN );
++            entries.push_back( { element ? static_cast< int >( element->m_col ) : -1,
++                                 element ? element->m_base_h : 0, visible, attached } );
++        }
++        const auto pages = menu_layout::paginate( entries, area.h );
++        form->m_page_count = pages.count;
++        form->m_page = std::max( 0, std::min( form->m_page, pages.count - 1 ) );
++        const int column_width = std::max( 80, ( area.w - 48 ) / 2 );
++        for( std::size_t i = 0; i < tab->m_elements.size( ); ++i ) {
++            Element* element = tab->m_elements[ i ];
++            if( !element ) continue;
++            element->m_show = pages.items[ i ].visible && pages.items[ i ].page == form->m_page;
++            element->m_pos.x = 16 + static_cast< int >( element->m_col ) * ( column_width + 16 );
++            element->m_pos.y = pages.items[ i ].y;
++            element->m_w = column_width;
++        }
++        if( form->m_active_element && !form->m_active_element->m_show ) form->m_active_element = nullptr;
++    };
++
++    const bool pressed = g_input.GetKeyPress( VK_LBUTTON );
++    const bool down = g_input.GetKeyState( VK_LBUTTON );
++    g_csgo.m_input_system->GetCursorPosition( &g_input.m_mouse.x, &g_input.m_mouse.y );
++    math::clamp( g_input.m_mouse.x, 0, g_cl.m_width );
++    math::clamp( g_input.m_mouse.y, 0, g_cl.m_height );
++    if( m_drag_form && !down ) m_drag_form = nullptr;
++    if( m_drag_form && down && !pressed ) {
++        m_drag_form->m_x = g_input.m_mouse.x - m_drag_offset.x;
++        m_drag_form->m_y = g_input.m_mouse.y - m_drag_offset.y;
++        m_drag_form->FitScreen( g_cl.m_width, g_cl.m_height );
++    }
++    if( pressed || down ) for( const auto& form : m_forms ) {
++        if( form && g_input.IsCursorInRect( form->GetFormRect( ) ) ) {
++            form->m_tick = g_winapi.GetTickCount( );
++            break;
++        }
++    }
++    std::sort( m_forms.begin( ), m_forms.end( ), []( Form* a, Form* b ) { return a->m_tick > b->m_tick; } );
++
++    for( const auto& form : m_forms ) {
++        if( !form || !form->m_open || !form->m_active_tab ) continue;
++        layout( form );
++        bool element_input = false;
++
++        // Popup hit testing is independent of the content rectangle, including at screen edges.
++        if( pressed && form->m_active_element && form->m_active_element->m_show &&
++            form->m_active_element->PopupHitTest( g_input.m_mouse ) ) {
++            Element* active = form->m_active_element;
++            active->think( );
++            active->click( );
++            continue;
++        }
++
++        if( pressed ) {
++            if( g_input.IsCursorInRect( form->GetFormRect( ) ) ) {
++                if( !g_input.IsCursorInRect( form->GetClientRect( ) ) ) {
++                    m_drag_form = form;
++                    m_drag_offset = { g_input.m_mouse.x - form->m_x, g_input.m_mouse.y - form->m_y };
++                    form->m_active_element = nullptr;
++                }
++                else if( g_input.IsCursorInRect( form->GetTabsRect( ) ) ) {
++                    Rect tabs = form->GetTabsRect( );
++                    int category = ( g_input.m_mouse.y - tabs.y ) / 42;
++                    for( Tab* tab : form->m_tabs ) if( tab && tab->m_category == category ) {
++                        form->m_active_tab = tab;
++                        form->m_active_element = nullptr;
++                        form->m_page = 0;
++                        break;
++                    }
++                }
++                else if( g_input.IsCursorInRect( form->GetSectionsRect( ) ) ) {
++                    Rect sections = form->GetSectionsRect( );
++                    std::vector< Tab* > tabs;
++                    for( Tab* tab : form->m_tabs )
++                        if( tab && tab->m_category == form->m_active_tab->m_category ) tabs.push_back( tab );
++                    if( !tabs.empty( ) ) {
++                        const int index = ( g_input.m_mouse.x - sections.x ) * static_cast< int >( tabs.size( ) ) / sections.w;
++                        if( index >= 0 && index < static_cast< int >( tabs.size( ) ) ) {
++                            form->m_active_tab = tabs[ index ];
++                            form->m_active_element = nullptr;
++                            form->m_page = 0;
++                        }
++                    }
++                }
++                else if( g_input.IsCursorInRect( form->GetPreviousPageRect( ) ) ) {
++                    form->m_page = std::max( 0, form->m_page - 1 );
++                    form->m_active_element = nullptr;
++                }
++                else if( g_input.IsCursorInRect( form->GetNextPageRect( ) ) ) {
++                    form->m_page = std::min( form->m_page_count - 1, form->m_page + 1 );
++                    form->m_active_element = nullptr;
++                }
++                else if( g_input.IsCursorInRect( form->GetElementsRect( ) ) ) element_input = true;
++            }
++            else form->m_active_element = nullptr;
++        }
++
++        layout( form );
++        const Rect area = form->GetElementsRect( );
++        if( form->m_active_element && form->m_active_element->m_show ) {
++            Element* active = form->m_active_element;
++            active->think( );
++            Rect hit{ area.x + active->m_pos.x, area.y + active->m_pos.y, active->m_w, active->m_h };
++            if( element_input && ( active->m_flags & ElementFlags::CLICK ) && g_input.IsCursorInRect( hit ) ) {
++                active->click( );
++                if( active->m_flags & ElementFlags::DEACIVATE ) form->m_active_element = nullptr;
++                element_input = false;
++            }
++        }
++        for( Element* element : form->m_active_tab->m_elements ) {
++            if( !element || !element->m_show || element == form->m_active_element ) continue;
++            element->think( );
++            Rect hit{ area.x + element->m_pos.x, area.y + element->m_pos.y, element->m_w, element->m_h };
++            if( element_input && ( element->m_flags & ElementFlags::CLICK ) && g_input.IsCursorInRect( hit ) ) {
++                element->click( );
++                element_input = false;
++                form->m_active_element = ( element->m_flags & ElementFlags::ACTIVE ) ? element : nullptr;
++            }
++        }
++        if( element_input ) form->m_active_element = nullptr;
++    }
++    draw( );
+ }
+ 
+ void GUI::draw( ) {
+-	// sort forms based on last touched tick ( in reverse ).
+-	std::sort( m_forms.begin( ), m_forms.end( ), []( Form* a, Form* b ) {
+-		return a->m_tick < b->m_tick;
+-	} );
+-
+-	// iterate forms.
+-	for( const auto& f : m_forms ) {
+-		if( !f )
+-			continue;
+-
+-		f->draw( );
+-	}
+-}
+\ No newline at end of file
++    std::sort( m_forms.begin( ), m_forms.end( ), []( Form* a, Form* b ) { return a->m_tick < b->m_tick; } );
++    for( const auto& form : m_forms ) if( form ) form->draw( );
++}
+--- a/menu.h
++++ b/menu.h
+@@ -2321,49 +2321,62 @@
+ 
+ public:
+ 	void init( ) {
+-		SetPosition( 50, 50 );
+-		SetSize( 630, 500 );
++		SetPosition( 20, 20 );
++		SetSize( 760, 560 );
+ 
+ 		// aim.
+ 		RegisterTab( &aimbot );
+ 		aimbot.init( );
++		aimbot.SetNavigation( 0, "Aimbot" );
+ 
+ 		RegisterTab( &antiaim );
+ 		antiaim.init( );
++		antiaim.SetNavigation( 1, "Angles" );
+ 
+ 		RegisterTab( &twist );
+ 		twist.init( );
++		twist.SetNavigation( 1, "Twist" );
+ 		RegisterTab( &onetap );
+ 		onetap.init( );
++		onetap.SetNavigation( 1, "OneTap" );
+ 		RegisterTab( &resolver_extra );
+ 		resolver_extra.init( );
++		resolver_extra.SetNavigation( 0, "Resolver" );
+ 
+ 		// visuals.
+ 		RegisterTab( &players );
+ 		players.init( );
++		players.SetNavigation( 2, "Players" );
+ 
+ 		RegisterTab( &visuals );
+ 		visuals.init( );
++		visuals.SetNavigation( 2, "World" );
+ 
+ 		RegisterTab( &visual_extras );
+ 		visual_extras.init( );
++		visual_extras.SetNavigation( 2, "Extras" );
+ 
+ 		// misc.
+ 		RegisterTab( &movement );
+ 		movement.init( );
++		movement.SetNavigation( 3, "Movement" );
+ 
+ 		RegisterTab( &skins );
+ 		skins.init( );
++		skins.SetNavigation( 4, "Custom IDs" );
+ 
+ 		RegisterTab( &skin_browser );
+ 		skin_browser.init( );
++		skin_browser.SetNavigation( 4, "Skin browser" );
+ 		callbacks::SkinCategoryChanged( );
+ 
+ 		RegisterTab( &misc );
+ 		misc.init( );
++		misc.SetNavigation( 5, "Misc" );
+ 
+ 		RegisterTab( &config );
+ 		config.init( );
++		config.SetNavigation( 5, "Configuration" );
+ 	}
+ };
+ 
+--- a/checkbox.h
++++ b/checkbox.h
+@@ -1,6 +1,6 @@
+ #pragma once
+ 
+-#define CHECKBOX_SIZE 8
++#define CHECKBOX_SIZE 12
+ 
+ class Checkbox : public Element {
+ public:
+--- a/checkbox.cpp
++++ b/checkbox.cpp
+@@ -1,45 +1,21 @@
+ #include "includes.h"
+ 
+ void Checkbox::draw( ) {
+-	Rect area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// get gui color.
+-	Color color = g_gui.m_color;
+-	color.a( ) = m_parent->m_alpha;
+-
+-	// render black outline on checkbox.
+-	render::rect( p.x, p.y, CHECKBOX_SIZE, CHECKBOX_SIZE, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// render checkbox title.
+-	if( m_use_label )
+-	    render::menu_shade.string( p.x + LABEL_OFFSET, p.y - 3, { 205, 205, 205, m_parent->m_alpha }, m_label );
+-
+-	// render border.
+-	render::rect( p.x + 1, p.y + 1, CHECKBOX_SIZE - 2, CHECKBOX_SIZE - 2, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// render checked.
+-	if( m_checked ) {
+-		render::rect_filled( p.x + 1, p.y + 1, CHECKBOX_SIZE - 2, CHECKBOX_SIZE - 2, color );
+-		render::rect_filled_fade( p.x + 1, p.y + 1, CHECKBOX_SIZE - 2, CHECKBOX_SIZE - 2, { 50, 50, 35, m_parent->m_alpha }, 0, 150 );
+-	}
+-
+-	else
+-		render::gradient( p.x + 1, p.y + 1, CHECKBOX_SIZE - 2, CHECKBOX_SIZE - 2, { 75, 75, 75, m_parent->m_alpha }, { 50, 50, 50, m_parent->m_alpha } );
+-
+-	//render::rect( el.x + m_pos.x, el.y + m_pos.y, m_w, m_pos.h, { 255, 0, 0 } );
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Color accent = g_gui.m_color; accent.a( ) = m_parent->m_alpha;
++    render::rect_filled( p.x, p.y, CHECKBOX_SIZE, CHECKBOX_SIZE,
++        m_checked ? accent : Color{ 39, 43, 52, m_parent->m_alpha } );
++    render::rect( p.x, p.y, CHECKBOX_SIZE, CHECKBOX_SIZE, { 87, 93, 107, m_parent->m_alpha } );
++    if( m_checked ) render::menu.string( p.x + 2, p.y - 1, { 245, 245, 248, m_parent->m_alpha }, "v" );
++    if( m_use_label ) render::menu.string( p.x + LABEL_OFFSET, p.y - 1, { 215, 219, 228, m_parent->m_alpha }, m_label );
+ }
+ 
+ void Checkbox::think( ) {
+-	// set the click area to the length of the string, so we can also press the string to toggle.
+-	if( m_use_label )
+-		m_w = LABEL_OFFSET + render::menu_shade.size( m_label ).m_width;
++    if( m_use_label ) m_w = LABEL_OFFSET + render::menu.size( m_label ).m_width;
+ }
+ 
+ void Checkbox::click( ) {
+-	// toggle.
+-	m_checked = !m_checked;
+-
+-	if( m_callback )
+-		m_callback( );
+-}
+\ No newline at end of file
++    m_checked = !m_checked;
++    if( m_callback ) m_callback( );
++}
+--- a/dropdown.h
++++ b/dropdown.h
+@@ -36,6 +36,7 @@
+         m_items = items;
+         m_active_item = active < m_items.size( ) ? active : 0;
+         m_open = false;
++        m_first = 0;
+         m_anim_height = 0.f;
+         m_h = m_base_h;
+     }
+@@ -72,6 +73,7 @@
+ 
+ protected:
+ 	bool					   m_open;
++	std::size_t m_first{};
+ 	std::string				   m_label;
+ 	std::vector< std::string > m_items;
+ 	float					   m_anim_height;
+@@ -83,6 +85,8 @@
+ 	__forceinline void arrow2( Point p );
+ 
+ protected:
++	Rect PopupRect( ) const;
++	bool PopupHitTest( const Point& point ) const override;
+ 	void draw( ) override;
+ 	void think( ) override;
+ 	void click( ) override;
+--- a/dropdown.cpp
++++ b/dropdown.cpp
+@@ -1,153 +1,75 @@
+ #include "includes.h"
++#include "menu_layout.h"
+ 
+-void Dropdown::arrow1( Point p ) {
+-	render::rect_filled( p.x + m_w - 11, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 10, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 9, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 8, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 7, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( p.x + m_w - 10, p.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 9, p.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 8, p.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( p.x + m_w - 9, p.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
++Rect Dropdown::PopupRect( ) const {
++    Rect area = m_parent->GetElementsRect( );
++    const int x = area.x + m_pos.x + DROPDOWN_X_OFFSET;
++    const int y = area.y + m_pos.y + m_offset;
++    const std::size_t first = menu_layout::dropdown_start( m_first, m_items.size( ) );
++    const int rows = static_cast< int >( menu_layout::dropdown_rows( first, m_items.size( ) ) ) +
++        ( m_items.size( ) > menu_layout::dropdown_page_size ? 2 : 0 );
++    const auto popup = menu_layout::popup( x, y, DROPDOWN_BOX_HEIGHT, m_w - DROPDOWN_X_OFFSET,
++        rows * DROPDOWN_ITEM_HEIGHT, g_cl.m_width, g_cl.m_height );
++    return { popup.x, popup.y, popup.w, popup.h };
+ }
+ 
+-void Dropdown::arrow2( Point l ) {
+-	render::rect_filled( l.x + m_w - 11, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 10, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 9, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 8, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 7, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( l.x + m_w - 10, l.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 9, l.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 8, l.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( l.x + m_w - 9, l.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
++bool Dropdown::PopupHitTest( const Point& point ) const {
++    if( !m_open || m_items.empty( ) ) return false;
++    const Rect r = PopupRect( );
++    return point.x >= r.x && point.y >= r.y && point.x < r.x + r.w && point.y < r.y + r.h;
+ }
+ 
+ void Dropdown::draw( ) {
+-	Rect	area{ m_parent->GetElementsRect( ) };
+-	Point	p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// get gui color.
+-	Color color = g_gui.m_color;
+-	color.a( ) = m_parent->m_alpha;
+-
+-	// draw label.
+-	if( m_use_label )
+-		render::menu_shade.string( p.x + LABEL_OFFSET, p.y - 2, { 205, 205, 205, m_parent->m_alpha }, m_label );
+-
+-	// draw border.
+-	render::rect( p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// draw inside.
+-	render::rect_filled( p.x + DROPDOWN_X_OFFSET + 1, p.y + m_offset + 1, m_w - DROPDOWN_X_OFFSET - 2, DROPDOWN_BOX_HEIGHT - 2, { 41, 41, 41, m_parent->m_alpha } );
+-
+-	// arrow.
+-	m_open ? arrow1( p ) : arrow2( p );
+-
+-	// does this dropdown have any items?
+-	if( !m_items.empty( ) ) {
+-
+-		// is this dropdown open?
+-		if( m_open ) {
+-
+-			// draw items outline.
+-			render::rect( p.x + DROPDOWN_X_OFFSET, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR, m_w - DROPDOWN_X_OFFSET, m_anim_height + 1, { 0, 0, 0, m_parent->m_alpha } );
+-
+-			// draw items inside.
+-			render::rect_filled( p.x + DROPDOWN_X_OFFSET + 1, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR + 1, m_w - DROPDOWN_X_OFFSET - 2, m_anim_height - 1, { 41, 41, 41, m_parent->m_alpha } );
+-
+-			// iterate items.
+-			for( size_t i{}; i < m_items.size( ); ++i ) {
+-
+-				// get offset to current item.
+-				int item_offset = ( i * DROPDOWN_ITEM_HEIGHT );
+-
+-				// has this item been animated yet?
+-				if( m_anim_height > item_offset ) {
+-
+-					// yet again, it won't use list init inside the ternary conditional.
+-					render::menu.string( p.x + DROPDOWN_X_OFFSET + DROPDOWN_ITEM_X_OFFSET, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_ITEM_Y_OFFSET + item_offset,
+-						( i == m_active_item ) ? color : Color{ 152, 152, 152, m_parent->m_alpha },
+-									 m_items[ i ] );
+-				}
+-			}
+-		}
+-
+-		render::menu.string( p.x + DROPDOWN_X_OFFSET + DROPDOWN_ITEM_X_OFFSET, p.y + m_offset + 4, { 152, 152, 152, m_parent->m_alpha }, GetActiveItem( ) );
+-	}
+-
+-	//render::rect( p.x, p.y, m_w, m_pos.h, { 255, 0, 0 } );
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Color accent = g_gui.m_color; accent.a( ) = m_parent->m_alpha;
++    const Color label{ 215, 219, 228, m_parent->m_alpha }, muted{ 153, 160, 173, m_parent->m_alpha };
++    if( m_use_label ) render::menu.string( p.x + LABEL_OFFSET, p.y - 2, label, m_label );
++    render::rect_filled( p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT, { 39, 43, 52, m_parent->m_alpha } );
++    render::rect( p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT, { 67, 73, 85, m_parent->m_alpha } );
++    render::menu.string( p.x + DROPDOWN_X_OFFSET + 8, p.y + m_offset + 4, label, GetActiveItem( ) );
++    render::menu.string( p.x + m_w - 12, p.y + m_offset + 4, muted, m_open ? "^" : "v" );
++    if( !m_open || m_items.empty( ) ) return;
++    Rect popup = PopupRect( );
++    render::rect_filled( popup.x, popup.y, popup.w, popup.h, { 33, 36, 44, m_parent->m_alpha } );
++    render::rect( popup.x, popup.y, popup.w, popup.h, { 81, 87, 101, m_parent->m_alpha } );
++    const std::size_t first = menu_layout::dropdown_start( m_first, m_items.size( ) );
++    const std::size_t rows = menu_layout::dropdown_rows( first, m_items.size( ) );
++    const bool paged = m_items.size( ) > menu_layout::dropdown_page_size;
++    if( paged ) render::menu.string( popup.x + 8, popup.y + 2, muted, first ? "< previous" : "first page" );
++    for( std::size_t i = 0; i < rows; ++i )
++        render::menu.string( popup.x + 8, popup.y + 2 + static_cast< int >( i + ( paged ? 1 : 0 ) ) * DROPDOWN_ITEM_HEIGHT,
++            first + i == m_active_item ? accent : label, m_items[ first + i ] );
++    if( paged ) render::menu.string( popup.x + 8, popup.y + 2 + static_cast< int >( rows + 1 ) * DROPDOWN_ITEM_HEIGHT,
++        muted, first + rows < m_items.size( ) ? "next >" : "last page" );
+ }
+ 
+ void Dropdown::think( ) {
+-	// fucker can be opened.
+-	if( !m_items.empty( ) ) {
+-		int total_size = DROPDOWN_ITEM_HEIGHT * m_items.size( );
+-
+-		// we need to travel 'total_size' in 300 ms.
+-		float frequency = total_size / 0.3f;
+-
+-		// the increment / decrement per frame.
+-		float step = frequency * g_csgo.m_globals->m_frametime;
+-
+-		// if open		-> increment
+-		// if closed	-> decrement
+-		m_open ? m_anim_height += step : m_anim_height -= step;
+-
+-		// clamp the size.
+-		math::clamp< float >( m_anim_height, 0, total_size );
+-
+-		// open
+-		if( m_open ) {
+-			// clicky height.
+-			m_h = m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR + total_size;
+-
+-			// another element is in focus.
+-			if( m_parent->m_active_element != this )
+-				m_open = false;
+-		}
+-
+-		// closed.
+-		else
+-			m_h = m_offset + DROPDOWN_BOX_HEIGHT;
+-	}
+-
+-	// no items, no open.
+-	else
+-		m_h = m_offset + DROPDOWN_BOX_HEIGHT;
++    if( m_open && m_parent->m_active_element != this ) m_open = false;
++    m_h = m_base_h;
+ }
+ 
+ void Dropdown::click( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// bar.
+-	Rect bar{ p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT };
+-
+-	// pop open if bar pressed
+-	if( g_input.IsCursorInRect( bar ) )
+-		m_open = true;
+-
+-	// check item clicks.
+-	if( m_open ) {
+-		if( !g_input.IsCursorInRect( bar ) ) {
+-			// iterate items.
+-			for( size_t i{}; i < m_items.size( ); ++i ) {
+-				Rect item{ p.x + DROPDOWN_X_OFFSET, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR + ( i * DROPDOWN_ITEM_HEIGHT ), m_w - DROPDOWN_X_OFFSET, DROPDOWN_ITEM_HEIGHT };
+-
+-				// click was in context of current item.
+-				if( g_input.IsCursorInRect( item ) ) {
+-					m_active_item = i;
+-
+-					if( m_callback )
+-						m_callback( );
+-				}
+-			}
+-		}
+-	}
+-}
+\ No newline at end of file
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Rect bar{ p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT };
++    if( g_input.IsCursorInRect( bar ) ) {
++        m_open = !m_open && !m_items.empty( );
++        if( m_open ) m_first = menu_layout::dropdown_start( ( m_active_item / menu_layout::dropdown_page_size ) * menu_layout::dropdown_page_size, m_items.size( ) );
++        return;
++    }
++    if( !PopupHitTest( g_input.m_mouse ) ) return;
++    const Rect popup = PopupRect( );
++    const std::size_t first = menu_layout::dropdown_start( m_first, m_items.size( ) );
++    const std::size_t rows = menu_layout::dropdown_rows( first, m_items.size( ) );
++    const bool paged = m_items.size( ) > menu_layout::dropdown_page_size;
++    const std::size_t row = static_cast< std::size_t >( ( g_input.m_mouse.y - popup.y ) / DROPDOWN_ITEM_HEIGHT );
++    if( paged && row == 0 ) { if( first ) m_first = first - menu_layout::dropdown_page_size; return; }
++    if( paged && row == rows + 1 ) { if( first + rows < m_items.size( ) ) m_first = first + rows; return; }
++    const std::size_t index = first + row - ( paged ? 1 : 0 );
++    if( index >= m_items.size( ) ) return;
++    m_active_item = index;
++    m_open = false;
++    m_parent->m_active_element = nullptr;
++    if( m_callback ) m_callback( );
++}
+--- a/multidropdown.h
++++ b/multidropdown.h
+@@ -63,6 +63,7 @@
+ 
+ protected:
+ 	bool				       m_open;
++	std::size_t m_first{};
+ 	std::string				   m_label;
+ 	std::vector< std::string > m_items;
+ 	float					   m_anim_height;
+@@ -74,6 +75,8 @@
+ 	__forceinline void arrow2( Point p );
+ 
+ protected:
++	Rect PopupRect( ) const;
++	bool PopupHitTest( const Point& point ) const override;
+ 	void draw( ) override;
+ 	void think( ) override;
+ 	void click( ) override;
+--- a/multidropdown.cpp
++++ b/multidropdown.cpp
+@@ -1,202 +1,76 @@
+ #include "includes.h"
++#include "menu_layout.h"
+ 
+-void MultiDropdown::arrow1( Point p ) {
+-	render::rect_filled( p.x + m_w - 11, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 10, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 9, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 8, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 7, p.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( p.x + m_w - 10, p.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 9, p.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( p.x + m_w - 8, p.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( p.x + m_w - 9, p.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
++Rect MultiDropdown::PopupRect( ) const {
++    Rect area = m_parent->GetElementsRect( );
++    const int x = area.x + m_pos.x + DROPDOWN_X_OFFSET;
++    const int y = area.y + m_pos.y + m_offset;
++    const std::size_t first = menu_layout::dropdown_start( m_first, m_items.size( ) );
++    const int rows = static_cast< int >( menu_layout::dropdown_rows( first, m_items.size( ) ) ) +
++        ( m_items.size( ) > menu_layout::dropdown_page_size ? 2 : 0 );
++    const auto popup = menu_layout::popup( x, y, DROPDOWN_BOX_HEIGHT, m_w - DROPDOWN_X_OFFSET,
++        rows * DROPDOWN_ITEM_HEIGHT, g_cl.m_width, g_cl.m_height );
++    return { popup.x, popup.y, popup.w, popup.h };
+ }
+ 
+-void MultiDropdown::arrow2( Point l ) {
+-	render::rect_filled( l.x + m_w - 11, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 10, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 9, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 8, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 7, l.y + m_offset + 9, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( l.x + m_w - 10, l.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 9, l.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-	render::rect_filled( l.x + m_w - 8, l.y + m_offset + 9 + 1, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
+-
+-	render::rect_filled( l.x + m_w - 9, l.y + m_offset + 9 + 2, 1, 1, { 152, 152, 152, m_parent->m_alpha } );
++bool MultiDropdown::PopupHitTest( const Point& point ) const {
++    if( !m_open || m_items.empty( ) ) return false;
++    const Rect r = PopupRect( );
++    return point.x >= r.x && point.y >= r.y && point.x < r.x + r.w && point.y < r.y + r.h;
+ }
+ 
+ void MultiDropdown::draw( ) {
+-	Rect	area{ m_parent->GetElementsRect( ) };
+-	Point	p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// get gui color.
+-	Color color = g_gui.m_color;
+-	color.a( ) = m_parent->m_alpha;
+-
+-	// draw label.
+-	if( m_use_label )
+-		render::menu_shade.string( p.x + LABEL_OFFSET, p.y - 2, { 205, 205, 205, m_parent->m_alpha }, m_label );
+-
+-	// draw border.
+-	render::rect( p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// draw inside.
+-	render::rect_filled( p.x + DROPDOWN_X_OFFSET + 1, p.y + m_offset + 1, m_w - DROPDOWN_X_OFFSET - 2, DROPDOWN_BOX_HEIGHT - 2, { 41, 41, 41, m_parent->m_alpha } );
+-
+-	// arrow.
+-	m_open ? arrow1( p ) : arrow2( p );
+-
+-	// does this dropdown have any items?
+-	if( !m_items.empty( ) ) {
+-
+-		// is this dropdown open?
+-		if( m_open ) {
+-
+-			// draw items outline.
+-			render::rect( p.x + DROPDOWN_X_OFFSET, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR, m_w - DROPDOWN_X_OFFSET, m_anim_height + 1, { 0, 0, 0, m_parent->m_alpha } );
+-
+-			// draw items inside.
+-			render::rect_filled( p.x + DROPDOWN_X_OFFSET + 1, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR + 1, m_w - DROPDOWN_X_OFFSET - 2, m_anim_height - 1, { 41, 41, 41, m_parent->m_alpha } );
+-
+-			// iterate items.
+-			for( size_t i{}; i < m_items.size( ); ++i ) {
+-
+-				// get offset to current item.
+-				int item_offset = ( i * DROPDOWN_ITEM_HEIGHT );
+-
+-				// has this item been animated yet?
+-				if( m_anim_height > item_offset ) {
+-					// check.
+-					bool active = std::find( m_active_items.begin( ), m_active_items.end( ), i ) != m_active_items.end( );
+-
+-					// yet again, it won't use list init inside the ternary conditional.
+-					render::menu.string( p.x + DROPDOWN_X_OFFSET + DROPDOWN_ITEM_X_OFFSET, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_ITEM_Y_OFFSET + item_offset,
+-						active ? color : Color{ 152, 152, 152, m_parent->m_alpha },
+-									 m_items[ i ] );
+-				}
+-			}
+-		}
+-
+-		// no items.
+-		if( !m_active_items.size( ) )
+-			render::menu.string( p.x + DROPDOWN_X_OFFSET + DROPDOWN_ITEM_X_OFFSET, 
+-								   p.y + m_offset + 4, { 152, 152, 152, m_parent->m_alpha }, XOR( "none" ) );
+-
+-		// one item.
+-		else if( m_active_items.size( ) == 1 )
+-			render::menu.string( p.x + DROPDOWN_X_OFFSET + DROPDOWN_ITEM_X_OFFSET, 
+-								 p.y + m_offset + 4, { 152, 152, 152, m_parent->m_alpha }, m_items[ m_active_items.front( ) ] );
+-
+-		// more then one item.
+-		else {
+-			std::stringstream tmp, ss;
+-			auto			  items = GetActiveItems( );
+-
+-			for( size_t i{}; i < items.size( ); ++i ) {
+-				std::string item = items[ i ];
+-
+-				// first item should not have a comma infront.
+-				if( i >= 1 )
+-					tmp << XOR( ", " );
+-
+-				tmp << item;
+-
+-				// does it still fit in?
+-				if( render::menu.size( tmp.str( ) + XOR( "..." ) ).m_width >= ( m_w - DROPDOWN_X_OFFSET - DROPDOWN_ITEM_X_OFFSET - 10 ) ) {
+-					ss << XOR( "..." );
+-					break;
+-				}
+-
+-				if( i >= 1 )
+-					ss << XOR( ", " );
+-
+-				ss << item;
+-			}
+-
+-			render::menu.string( p.x + DROPDOWN_X_OFFSET + DROPDOWN_ITEM_X_OFFSET, p.y + m_offset + 4, { 152, 152, 152, m_parent->m_alpha }, ss.str( ) );
+-		}
+-	}
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Color accent = g_gui.m_color; accent.a( ) = m_parent->m_alpha;
++    const Color label{ 215, 219, 228, m_parent->m_alpha }, muted{ 153, 160, 173, m_parent->m_alpha };
++    if( m_use_label ) render::menu.string( p.x + LABEL_OFFSET, p.y - 2, label, m_label );
++    render::rect_filled( p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT, { 39, 43, 52, m_parent->m_alpha } );
++    render::rect( p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT, { 67, 73, 85, m_parent->m_alpha } );
++    std::string summary = m_active_items.empty( ) ? "none" : std::to_string( m_active_items.size( ) ) + " selected";
++    if( m_active_items.size( ) == 1 && m_active_items.front( ) < m_items.size( ) ) summary = m_items[ m_active_items.front( ) ];
++    render::menu.string( p.x + DROPDOWN_X_OFFSET + 8, p.y + m_offset + 4, label, summary );
++    render::menu.string( p.x + m_w - 12, p.y + m_offset + 4, muted, m_open ? "^" : "v" );
++    if( !m_open || m_items.empty( ) ) return;
++    Rect popup = PopupRect( );
++    render::rect_filled( popup.x, popup.y, popup.w, popup.h, { 33, 36, 44, m_parent->m_alpha } );
++    render::rect( popup.x, popup.y, popup.w, popup.h, { 81, 87, 101, m_parent->m_alpha } );
++    const std::size_t first = menu_layout::dropdown_start( m_first, m_items.size( ) );
++    const std::size_t rows = menu_layout::dropdown_rows( first, m_items.size( ) );
++    const bool paged = m_items.size( ) > menu_layout::dropdown_page_size;
++    if( paged ) render::menu.string( popup.x + 8, popup.y + 2, muted, first ? "< previous" : "first page" );
++    for( std::size_t i = 0; i < rows; ++i ) {
++        const bool selected = std::find( m_active_items.begin( ), m_active_items.end( ), first + i ) != m_active_items.end( );
++        const int y = popup.y + 2 + static_cast< int >( i + ( paged ? 1 : 0 ) ) * DROPDOWN_ITEM_HEIGHT;
++        render::menu.string( popup.x + 8, y, selected ? accent : muted, selected ? "[x]" : "[ ]" );
++        render::menu.string( popup.x + 30, y, selected ? accent : label, m_items[ first + i ] );
++    }
++    if( paged ) render::menu.string( popup.x + 8, popup.y + 2 + static_cast< int >( rows + 1 ) * DROPDOWN_ITEM_HEIGHT,
++        muted, first + rows < m_items.size( ) ? "next >" : "last page" );
+ }
+ 
+ void MultiDropdown::think( ) {
+-	// fucker can be opened.
+-	if( !m_items.empty( ) ) {
+-		int total_size = DROPDOWN_ITEM_HEIGHT * m_items.size( );
+-
+-		// we need to travel 'total_size' in 300 ms.
+-		float frequency = total_size / 0.3f;
+-
+-		// the increment / decrement per frame.
+-		float step = frequency * g_csgo.m_globals->m_frametime;
+-
+-		// if open		-> increment
+-		// if closed	-> decrement
+-		m_open ? m_anim_height += step : m_anim_height -= step;
+-
+-		// clamp the size.
+-		math::clamp< float >( m_anim_height, 0, total_size );
+-
+-		// open
+-		if( m_open ) {
+-			// clicky height.
+-			m_h = m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR + total_size;
+-
+-			// another element is in focus.
+-			if( m_parent->m_active_element != this )
+-				m_open = false;
+-		}
+-
+-		// closed.
+-		else
+-			m_h = m_offset + DROPDOWN_BOX_HEIGHT;
+-	}
+-
+-	// no items, no open.
+-	else
+-		m_h = m_offset + DROPDOWN_BOX_HEIGHT;
++    if( m_open && m_parent->m_active_element != this ) m_open = false;
++    m_h = m_base_h;
+ }
+ 
+ void MultiDropdown::click( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// bar.
+-	Rect bar{ p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT };
+-
+-	// toggle if bar pressed.
+-	if( g_input.IsCursorInRect( bar ) )
+-		m_open = !m_open;
+-
+-	// check item clicks.
+-	if( m_open ) {
+-		if( !g_input.IsCursorInRect( bar ) ) {
+-			// iterate items.
+-			for( size_t i{}; i < m_items.size( ); ++i ) {
+-				Rect item{ p.x + DROPDOWN_X_OFFSET, p.y + m_offset + DROPDOWN_BOX_HEIGHT + DROPDOWN_SEPARATOR + ( i * DROPDOWN_ITEM_HEIGHT ), m_w - DROPDOWN_X_OFFSET, DROPDOWN_ITEM_HEIGHT };
+-
+-				// click was in context of current item.
+-				if( g_input.IsCursorInRect( item ) ) {
+-					bool active = std::find( m_active_items.begin( ), m_active_items.end( ), i ) != m_active_items.end( );
+-
+-					if( active ) {
+-						m_active_items.erase( std::remove( m_active_items.begin( ), m_active_items.end( ), i ), m_active_items.end( ) );
+-
+-						if( m_callback )
+-							m_callback( );
+-					}
+-						
+-
+-					else {
+-						m_active_items.push_back( i );
+-
+-						if( m_callback )
+-							m_callback( );
+-					}
+-				}
+-			}
+-		}
+-	}
+-}
+\ No newline at end of file
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Rect bar{ p.x + DROPDOWN_X_OFFSET, p.y + m_offset, m_w - DROPDOWN_X_OFFSET, DROPDOWN_BOX_HEIGHT };
++    if( g_input.IsCursorInRect( bar ) ) { m_open = !m_open && !m_items.empty( ); return; }
++    if( !PopupHitTest( g_input.m_mouse ) ) return;
++    const Rect popup = PopupRect( );
++    const std::size_t first = menu_layout::dropdown_start( m_first, m_items.size( ) );
++    const std::size_t rows = menu_layout::dropdown_rows( first, m_items.size( ) );
++    const bool paged = m_items.size( ) > menu_layout::dropdown_page_size;
++    const std::size_t row = static_cast< std::size_t >( ( g_input.m_mouse.y - popup.y ) / DROPDOWN_ITEM_HEIGHT );
++    if( paged && row == 0 ) { if( first ) m_first = first - menu_layout::dropdown_page_size; return; }
++    if( paged && row == rows + 1 ) { if( first + rows < m_items.size( ) ) m_first = first + rows; return; }
++    const std::size_t index = first + row - ( paged ? 1 : 0 );
++    if( index >= m_items.size( ) ) return;
++    const auto found = std::find( m_active_items.begin( ), m_active_items.end( ), index );
++    if( found == m_active_items.end( ) ) m_active_items.push_back( index );
++    else m_active_items.erase( found );
++    if( m_callback ) m_callback( );
++}
+--- a/colorpicker.h
++++ b/colorpicker.h
+@@ -1,7 +1,7 @@
+ #pragma once
+ 
+-#define COLORPICKER_WIDTH		20
+-#define COlORPICKER_HEIGHT		8
++#define COLORPICKER_WIDTH		28
++#define COlORPICKER_HEIGHT		12
+ #define COLORPICKER_PICKER_SIZE 256
+ 
+ class Colorpicker : public Element {
+@@ -57,6 +57,8 @@
+ 	Color*		m_ptr;
+ 
+ protected:
++	Rect PopupRect( ) const;
++	bool PopupHitTest( const Point& point ) const override;
+ 	void draw( ) override;
+ 	void think( ) override;
+ 	void click( ) override;
+--- a/colorpicker.cpp
++++ b/colorpicker.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "menu_layout.h"
+ 
+ // static variables.
+ int Colorpicker::texture = 0;;
+@@ -41,79 +42,56 @@
+ 	g_csgo.m_surface->DrawSetTextureRGBA( texture, gradient.get( ), w, h );
+ }
+ 
+-void Colorpicker::draw( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// label.
+-	render::menu_shade.string( p.x + LABEL_OFFSET, p.y - 2, { 205, 205, 205, m_parent->m_alpha }, m_label );
++Rect Colorpicker::PopupRect( ) const {
++    Rect area = m_parent->GetElementsRect( );
++    const int x = area.x + m_pos.x + m_w - COLORPICKER_WIDTH;
++    const int y = area.y + m_pos.y;
++    const auto popup = menu_layout::popup( x, y, COlORPICKER_HEIGHT, COLORPICKER_PICKER_SIZE,
++        COLORPICKER_PICKER_SIZE, g_cl.m_width, g_cl.m_height );
++    return { popup.x, popup.y, popup.w, popup.h };
++}
+ 
+-	// outline.
+-	render::rect( p.x + m_w - COLORPICKER_WIDTH, p.y, COLORPICKER_WIDTH, COlORPICKER_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
++bool Colorpicker::PopupHitTest( const Point& point ) const {
++    if( !m_open ) return false;
++    const Rect r = PopupRect( );
++    return point.x >= r.x && point.y >= r.y && point.x < r.x + r.w && point.y < r.y + r.h;
++}
+ 
+-	// make a copy of the color.
+-	Color preview = m_color;
+-	
+-	// modify the alpha channel of this color.
+-	preview.a( ) = m_parent->m_alpha;
+-
+-	// draw preview window.
+-	render::rect_filled( p.x + m_w - COLORPICKER_WIDTH + 1, p.y + 1, COLORPICKER_WIDTH - 2, COlORPICKER_HEIGHT - 2, preview );
+-
+-	// fade / shine.
+-	render::rect_filled_fade( p.x + m_w - COLORPICKER_WIDTH + 1, p.y + 1, COLORPICKER_WIDTH - 2, COlORPICKER_HEIGHT - 2, { 50, 50, 35, m_parent->m_alpha }, 0, 150 );
+-
+-	// draw picker
+-	if( m_open ) {
+-		// set panel color.
+-		g_csgo.m_surface->DrawSetColor( colors::white );
+-
+-		// set texture.
+-		g_csgo.m_surface->DrawSetTexture( texture );
+-
+-		// draw picker.
+-		g_csgo.m_surface->DrawTexturedRect( p.x + m_w - COLORPICKER_WIDTH,
+-											p.y + COlORPICKER_HEIGHT + 2,
+-											p.x + m_w - COLORPICKER_WIDTH + COLORPICKER_PICKER_SIZE,
+-											p.y + COlORPICKER_HEIGHT + 2 + COLORPICKER_PICKER_SIZE );
+-
+-		// picker outline.
+-		render::rect( p.x + m_w - COLORPICKER_WIDTH,
+-					   p.y + COlORPICKER_HEIGHT + 2,
+-					   COLORPICKER_PICKER_SIZE,
+-					   COLORPICKER_PICKER_SIZE,
+-					   { 0, 0, 0, m_parent->m_alpha } );
+-	}
++void Colorpicker::draw( ) {
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    render::menu.string( p.x + LABEL_OFFSET, p.y - 1, { 215, 219, 228, m_parent->m_alpha }, m_label );
++    Color preview = m_color; preview.a( ) = m_parent->m_alpha;
++    render::rect_filled( p.x + m_w - COLORPICKER_WIDTH, p.y, COLORPICKER_WIDTH, COlORPICKER_HEIGHT, preview );
++    render::rect( p.x + m_w - COLORPICKER_WIDTH, p.y, COLORPICKER_WIDTH, COlORPICKER_HEIGHT, { 100, 106, 119, m_parent->m_alpha } );
++    if( !m_open ) return;
++    const Rect popup = PopupRect( );
++    g_csgo.m_surface->DrawSetColor( colors::white );
++    g_csgo.m_surface->DrawSetTexture( texture );
++    g_csgo.m_surface->DrawTexturedRect( popup.x, popup.y, popup.x + popup.w, popup.y + popup.h );
++    render::rect( popup.x, popup.y, popup.w, popup.h, { 100, 106, 119, m_parent->m_alpha } );
+ }
+ 
+ void Colorpicker::think( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	if( m_open ) {
+-		Rect picker{ p.x + m_w - COLORPICKER_WIDTH, p.y + COlORPICKER_HEIGHT + 2, COLORPICKER_PICKER_SIZE, COLORPICKER_PICKER_SIZE };
+-
+-		if( g_input.IsCursorInRect( picker ) && g_input.GetKeyState( VK_LBUTTON ) )
+-			m_color = Colorpicker::ColorFromPos( g_input.m_mouse.x - ( p.x + m_w - COLORPICKER_WIDTH ), g_input.m_mouse.y - ( p.y + COlORPICKER_HEIGHT + 2 ) );
+-
+-		if( !g_input.GetKeyState( VK_LBUTTON ) || m_parent->m_active_element != this ) {
+-			m_open = false;
+-
+-			if( m_callback )
+-				m_callback( );
+-		}
+-	}
+-
+-	if( m_ptr )
+-		*m_ptr = m_color;
++    if( m_open && m_parent->m_active_element != this ) m_open = false;
++    if( m_open && g_input.GetKeyState( VK_LBUTTON ) && PopupHitTest( g_input.m_mouse ) ) {
++        const Rect popup = PopupRect( );
++        Color selected = ColorFromPos( g_input.m_mouse.x - popup.x, g_input.m_mouse.y - popup.y );
++        selected.a( ) = m_color.a( );
++        set( selected );
++    }
++    if( m_ptr ) *m_ptr = m_color;
+ }
+ 
+ void Colorpicker::click( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	Rect preview{ p.x + m_w - COLORPICKER_WIDTH, p.y, COLORPICKER_WIDTH, COlORPICKER_HEIGHT };
+-
+-	if( g_input.IsCursorInRect( preview ) )
+-		m_open = true;
+-}
+\ No newline at end of file
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Rect preview{ p.x + m_w - COLORPICKER_WIDTH, p.y, COLORPICKER_WIDTH, COlORPICKER_HEIGHT };
++    if( g_input.IsCursorInRect( preview ) ) m_open = !m_open;
++    else if( PopupHitTest( g_input.m_mouse ) ) {
++        const Rect popup = PopupRect( );
++        Color selected = ColorFromPos( g_input.m_mouse.x - popup.x, g_input.m_mouse.y - popup.y );
++        selected.a( ) = m_color.a( );
++        set( selected );
++    }
++}
+--- a/slider.cpp
++++ b/slider.cpp
+@@ -1,45 +1,18 @@
+ #include "includes.h"
+ 
+ void Slider::draw( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// get gui color.
+-	Color color = g_gui.m_color;
+-	color.a( ) = m_parent->m_alpha;
+-
+-	// draw label.
+-	if( m_use_label )
+-		render::menu_shade.string( p.x + LABEL_OFFSET, p.y - 2, { 205, 205, 205, m_parent->m_alpha }, m_label );
+-
+-	// decrementor.
+-	//render::rect( p.x - 5, p.y + SLIDER_OFFSET_Y + 4, 3, 1, { 75, 75, 75, m_parent->m_alpha } );
+-
+-	// incrementor.
+-	//render::rect( p.x + m_w - SLIDER_OFFSET + 3, p.y + SLIDER_OFFSET_Y + 4, 3, 1, { 75, 75, 75, m_parent->m_alpha } );
+-	//render::rect( p.x + m_w - SLIDER_OFFSET + 4, p.y + SLIDER_OFFSET_Y + 3, 1, 3, { 75, 75, 75, m_parent->m_alpha } );
+-
+-	// outline.
+-	render::rect( p.x + SLIDER_X_OFFSET, p.y + m_offset, m_w - SLIDER_X_OFFSET, SLIDER_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// background.
+-	render::gradient( p.x + SLIDER_X_OFFSET + 1, p.y + m_offset + 1, m_w - SLIDER_X_OFFSET - 2, SLIDER_HEIGHT - 2, { 75, 75, 75, m_parent->m_alpha }, { 50, 50, 50, m_parent->m_alpha } );
+-
+-	// bar.
+-	render::rect_filled( p.x + SLIDER_X_OFFSET + 1, p.y + m_offset + 1, m_fill - 2, SLIDER_HEIGHT - 2, color );
+-	render::rect_filled_fade( p.x + SLIDER_X_OFFSET + 1, p.y + m_offset + 1, m_fill - 2, SLIDER_HEIGHT - 2, { 50, 50, 35, m_parent->m_alpha }, 0, 150 );
+-
+-	// to stringstream.
+-	std::wstringstream ss;
+-	ss << std::fixed << std::setprecision( m_precision ) << m_value << m_suffix;
+-
+-	// get size.
+-	render::FontSize_t size = render::menu_shade.wsize( ss.str( ) );
+-
+-	// draw value.
+-	render::menu_shade .wstring( p.x + SLIDER_X_OFFSET + m_fill - ( size.m_width / 2 ), p.y + m_offset + 1, { 255, 255, 255, m_parent->m_alpha }, ss.str( ) );
+-
+-	//render::rect( p.x, p.y, m_w, m_pos.h, { 255, 0, 0 } );
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Color accent = g_gui.m_color; accent.a( ) = m_parent->m_alpha;
++    const int left = p.x + SLIDER_X_OFFSET, width = m_w - SLIDER_X_OFFSET;
++    if( m_use_label ) render::menu.string( left, p.y - 2, { 215, 219, 228, m_parent->m_alpha }, m_label );
++    render::rect_filled( left, p.y + m_offset, width, SLIDER_HEIGHT, { 48, 53, 63, m_parent->m_alpha } );
++    const int fill = std::max( 0, std::min( m_fill, width ) );
++    if( fill > 0 ) render::rect_filled( left, p.y + m_offset, fill, SLIDER_HEIGHT, accent );
++    std::wstringstream value;
++    value << std::fixed << std::setprecision( m_precision ) << m_value << m_suffix;
++    render::menu.wstring( p.x + m_w, p.y + ( m_use_label ? -2 : m_offset - 2 ),
++        { 225, 228, 234, m_parent->m_alpha }, value.str( ), render::ALIGN_RIGHT );
+ }
+ 
+ void Slider::think( ) {
+@@ -98,8 +71,10 @@
+ 	Rect slider{ p.x + SLIDER_X_OFFSET, p.y + m_offset, m_w - SLIDER_X_OFFSET, SLIDER_HEIGHT };
+ 
+ 	// detect dragging.
+-	if( g_input.IsCursorInRect( slider ) )
++	if( g_input.IsCursorInRect( slider ) ) {
+ 		m_drag = true;
++		think( );
++	}
+ 
+ 	// get incrementor area.
+ 	//Rect increment{ l.x + m_w - SLIDER_OFFSET + 1, l.y + SLIDER_OFFSET_Y + 1, 6, 6 };
+--- a/button.cpp
++++ b/button.cpp
+@@ -1,29 +1,19 @@
+ #include "includes.h"
+ 
+ void Button::draw( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// box outline.
+-	render::rect( p.x + BUTTON_X_OFFSET, p.y, m_w - BUTTON_X_OFFSET, BUTTON_BOX_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// inner blob
+-	render::rect_filled( p.x + BUTTON_X_OFFSET + 1, p.y + 1, m_w - BUTTON_X_OFFSET - 2, BUTTON_BOX_HEIGHT - 2, { 41, 41, 41, m_parent->m_alpha } );
+-
+-	// button name
+-	render::menu.string( p.x + ( ( BUTTON_X_OFFSET + m_w ) / 2 ),
+-					 p.y + 4, { 205, 205, 205, m_parent->m_alpha }, m_label, render::ALIGN_CENTER );
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    render::rect_filled( p.x + BUTTON_X_OFFSET, p.y, m_w - BUTTON_X_OFFSET, BUTTON_BOX_HEIGHT, { 43, 48, 59, m_parent->m_alpha } );
++    render::rect( p.x + BUTTON_X_OFFSET, p.y, m_w - BUTTON_X_OFFSET, BUTTON_BOX_HEIGHT, { 75, 81, 94, m_parent->m_alpha } );
++    render::menu.string( p.x + ( BUTTON_X_OFFSET + m_w ) / 2, p.y + 4,
++        { 225, 228, 234, m_parent->m_alpha }, m_label, render::ALIGN_CENTER );
+ }
+ 
+ void Button::think( ) {}
+ 
+ void Button::click( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// area where user has to click.
+-	Rect btn = { p.x + BUTTON_X_OFFSET, p.y, m_w - BUTTON_X_OFFSET, BUTTON_BOX_HEIGHT };
+-
+-	if( g_input.IsCursorInRect( btn ) && m_callback )
+-		m_callback( );
+-}
+\ No newline at end of file
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Rect button{ p.x + BUTTON_X_OFFSET, p.y, m_w - BUTTON_X_OFFSET, BUTTON_BOX_HEIGHT };
++    if( g_input.IsCursorInRect( button ) && m_callback ) m_callback( );
++}
+--- a/keybind.cpp
++++ b/keybind.cpp
+@@ -29,30 +29,15 @@
+ };;
+ 
+ void Keybind::draw( ) {
+-	Rect  area{ m_parent->GetElementsRect( ) };
+-	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+-
+-	// get gui color.
+-	Color color = g_gui.m_color;
+-	color.a( ) = m_parent->m_alpha;
+-
+-	// draw label.
+-	render::menu.string( p.x + KEYBIND_X_OFFSET, p.y - 2, { 205, 205, 205, m_parent->m_alpha }, m_label );
+-
+-	// box outline.
+-	render::rect( p.x + KEYBIND_X_OFFSET, p.y + 15, m_w - KEYBIND_X_OFFSET, KEYBIND_BOX_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
+-
+-	// inner blob
+-	// todo; gradient?
+-	render::rect_filled( p.x + KEYBIND_X_OFFSET + 1, p.y + 15 + 1, m_w - KEYBIND_X_OFFSET - 2, KEYBIND_BOX_HEIGHT - 2, { 41, 41, 41, m_parent->m_alpha } );
+-
+-	// todo; animate with '...'
+-	if( m_set )
+-		render::menu.string( p.x + KEYBIND_X_OFFSET + KEYBIND_ITEM_X_OFFSET, p.y + 15 + 4, color, XOR( "press key" ) );
+-
+-	// we have a key assigned.
+-	else if( m_key >= 0 && m_key <= 0xFE )
+-		render::menu.string( p.x + KEYBIND_X_OFFSET + KEYBIND_ITEM_X_OFFSET, p.y + 15 + 4, { 152, 152, 152, m_parent->m_alpha }, keynames[ m_key ] );
++    Rect area = m_parent->GetElementsRect( );
++    Point p{ area.x + m_pos.x, area.y + m_pos.y };
++    Color accent = g_gui.m_color; accent.a( ) = m_parent->m_alpha;
++    render::menu.string( p.x + KEYBIND_X_OFFSET, p.y - 2, { 215, 219, 228, m_parent->m_alpha }, m_label );
++    render::rect_filled( p.x + KEYBIND_X_OFFSET, p.y + 15, m_w - KEYBIND_X_OFFSET, KEYBIND_BOX_HEIGHT, { 39, 43, 52, m_parent->m_alpha } );
++    render::rect( p.x + KEYBIND_X_OFFSET, p.y + 15, m_w - KEYBIND_X_OFFSET, KEYBIND_BOX_HEIGHT, { 67, 73, 85, m_parent->m_alpha } );
++    std::string value = m_set ? "press key" : ( m_key >= 0 && m_key <= 0xFE ? keynames[ m_key ] : "unbound" );
++    render::menu.string( p.x + KEYBIND_X_OFFSET + KEYBIND_ITEM_X_OFFSET, p.y + 19,
++        m_set ? accent : Color{ 215, 219, 228, m_parent->m_alpha }, value );
+ }
+ 
+ void Keybind::think( ) {
+--- a/edit.cpp
++++ b/edit.cpp
+@@ -6,14 +6,14 @@
+ 	Point p{ area.x + m_pos.x, area.y + m_pos.y };
+ 
+ 	// draw label.
+-	render::menu.string( p.x + EDIT_X_OFFSET, p.y - 2, { 205, 205, 205, m_parent->m_alpha }, m_label );
++	render::menu.string( p.x + EDIT_X_OFFSET, p.y - 2, { 215, 219, 228, m_parent->m_alpha }, m_label );
+ 
+ 	// box outline.
+-	render::rect( p.x + EDIT_X_OFFSET, p.y + 15, m_w - EDIT_X_OFFSET, EDIT_BOX_HEIGHT, { 0, 0, 0, m_parent->m_alpha } );
++	render::rect( p.x + EDIT_X_OFFSET, p.y + 15, m_w - EDIT_X_OFFSET, EDIT_BOX_HEIGHT, { 67, 73, 85, m_parent->m_alpha } );
+ 
+ 	// inner blob
+ 	// todo; gradient?
+-	render::rect_filled( p.x + EDIT_X_OFFSET + 1, p.y + 15 + 1, m_w - EDIT_X_OFFSET - 2, EDIT_BOX_HEIGHT - 2, { 41, 41, 41, m_parent->m_alpha } );
++	render::rect_filled( p.x + EDIT_X_OFFSET + 1, p.y + 15 + 1, m_w - EDIT_X_OFFSET - 2, EDIT_BOX_HEIGHT - 2, { 39, 43, 52, m_parent->m_alpha } );
+ 
+ 	render::menu.string( p.x + EDIT_X_OFFSET + EDIT_ITEM_X_OFFSET, p.y + 15 + 4, { 152, 152, 152, m_parent->m_alpha }, m_text );
+ 

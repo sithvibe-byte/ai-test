@@ -20,19 +20,24 @@ jobs:
           persist-credentials: false
       - name: Test visual and prediction helpers
         run: |
-          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test adaptive_resolver_test bone_cache_isolation_test; do
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test adaptive_resolver_test bone_cache_isolation_test menu_layout_test; do
             g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
             "/tmp/${test}"
           done
 
-      - name: Test fake lag and prediction integration
+      - name: Test prediction and menu integration
         run: |
           set -e
           git -c core.autocrlf=false clone --no-checkout https://github.com/simv0lofficial/supremacy-12.04.2018.git "$RUNNER_TEMP/fakelag-upstream"
           git -C "$RUNNER_TEMP/fakelag-upstream" -c core.autocrlf=false checkout --detach 05f689fee7aa08d7416b4cc7e3f838aa0869536d
-          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do git -C "$RUNNER_TEMP/fakelag-upstream" apply "$patch"; done
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            if [ "$(basename "$patch")" = "0030-menu-redesign.patch" ]; then cp "$RUNNER_TEMP/fakelag-upstream/menu.h" "$RUNNER_TEMP/menu-before-redesign.h"; fi
+            git -C "$RUNNER_TEMP/fakelag-upstream" apply "$patch"
+          done
           cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
           python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/menu_contract_test.py "$RUNNER_TEMP/menu-before-redesign.h" "$RUNNER_TEMP/fakelag-upstream/menu.h"
+          python3 tests/menu_ui_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
 
   build:
     needs: unit-tests
@@ -70,6 +75,18 @@ jobs:
           $adaptiveExe = Join-Path $env:RUNNER_TEMP 'adaptive-resolver-test.exe'
           $boneCacheExe = Join-Path $env:RUNNER_TEMP 'bone-cache-isolation-test.exe'
           $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitscan_math_test.cpp /Fe:"{10}" && "{10}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\skin_catalog_test.cpp /Fe:"{11}" && "{11}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_options_test.cpp /Fe:"{12}" && "{12}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\multipoint_math_test.cpp /Fe:"{13}" && "{13}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_animation_test.cpp /Fe:"{14}" && "{14}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_feedback_test.cpp /Fe:"{15}" && "{15}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\animation_reconstruction_test.cpp /Fe:"{16}" && "{16}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\adaptive_resolver_test.cpp /Fe:"{17}" && "{17}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\bone_cache_isolation_test.cpp /Fe:"{18}" && "{18}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe, $hitscanExe, $catalogExe, $gkExe, $multipointExe, $gkAnimationExe, $feedbackExe, $reconstructionExe, $adaptiveExe, $boneCacheExe
+          & cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test menu layout with the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
+          $testExe = Join-Path $env:RUNNER_TEMP 'menu-layout-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\menu_layout_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
           & cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -138,6 +155,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0029-fakelag-prediction-consistency.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0030-menu-redesign.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/adaptive_resolver.h" upstream/adaptive_resolver.h
