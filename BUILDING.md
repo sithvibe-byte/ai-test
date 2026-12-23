@@ -28,7 +28,15 @@ The workflow builds the supplied [Supremacy source](https://github.com/simv0loff
 
 The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow; enemy chams support shaded and flat materials. The `visual extras` tab includes weapon chams, flat self chams and a proximity-based grenade warning.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f3c413453f8caacc7c3d0cc1a085dad0d1bd31d307c71bbe5fc3c840d3bf6e89 -->
+
 The `twist` tab provides optional experimental moving twist and a hold key for forced real-yaw oscillation, with amount and period controls. Anti-aim and a yaw mode must be enabled for the key to work. Stand and air fake body menus include jitter and custom offsets, configured in the `twist` tab. The provided files contain distortion configuration names but no complete distortion implementation, so the key uses a bounded oscillation rather than claiming to reproduce that source.
+
+The separate `onetap aa` tab enables an adapted legacy breaker and distortion from the supplied reconstruction; the main anti-aim enable must also be on. Its mode uses the existing movement, packet and animation interfaces and supersedes the original yaw and fake-last-move controls while active. The source's other fake-angle branch and optional pseudo-weapon safe-break check are unavailable. Prediction is unchanged because the supplied prediction reconstruction has different, unverified engine assumptions. Test all behavior in the target client.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
