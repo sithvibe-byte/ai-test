@@ -1,0 +1,31 @@
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -376,6 +376,27 @@
+ 
+     auto& state = data->m_resolver_state;
+     if ( network_record ) ObserveNetworkRecord( player, record );
++    // The opponent's private command history is unavailable.  Seed the local
++    // twist model only from a nearby, recently observed moving-body yaw.
++    if ( network_record && data->m_player == player && sample.grounded && !sample.fake_walk &&
++         !record->m_shot && !ShouldOverride( player ) && state.have_last_move && state.last_position_valid &&
++         sample.time >= state.last_move_time && sample.time - state.last_move_time <= .5f &&
++         data->m_records.size( ) >= 2 && g_csgo.m_globals ) {
++        const LagRecord* previous = data->m_records[ 1 ].get( );
++        const float dx = sample.position_x - state.last_position_x;
++        const float dy = sample.position_y - state.last_position_y;
++        const float dz = sample.position_z - state.last_position_z;
++        const CCSGOPlayerAnimState* anim = player->m_PlayerAnimState( );
++        if ( previous && previous->m_player == player && !previous->m_dormant && !previous->m_shot &&
++             ( previous->m_flags & FL_ONGROUND ) && feature_helpers::is_finite( previous->m_sim_time ) &&
++             sample.time > previous->m_sim_time && sample.time - previous->m_sim_time <= .1f &&
++             adaptive_resolver::valid( sample ) && dx * dx + dy * dy + dz * dz <= 64.f * 64.f && anim ) {
++            const twist_math::sample input{ sample.eye, sample.body_yaw, state.last_move_yaw,
++                anim->m_walk_fraction, anim->m_crouch_fraction, anim->m_walk_run_transition, anim->m_dip_cycle,
++                anim->m_aim_yaw_min, anim->m_aim_yaw_max, sample.speed, g_csgo.m_globals->m_interval, true };
++            adaptive_resolver::model_twist( sample, input );
++        }
++    }
+     const auto result = state.choose( sample, record->m_resolver_body_update );
+     record->m_resolver_hypothesis = record->m_resolver_context = -1;
+     if ( result.valid ) {

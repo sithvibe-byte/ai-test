@@ -1,6 +1,7 @@
 #pragma once
 
 #include "feature_helpers.h"
+#include "twist_math.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -10,7 +11,7 @@ namespace adaptive_resolver {
 enum context { standing, moving, fakewalking, airborne, context_count };
 enum hypothesis { body, network, mirror, left, right, back, last_move, velocity_left, velocity_right, learned,
     start_feet_0, start_feet_1, start_feet_2, start_feet_3, start_feet_4, start_feet_5, start_feet_6, start_feet_7,
-    layer_side, layer_opposite, twist_midpoint, hypothesis_count };
+    layer_side, layer_opposite, twist_midpoint, twist_positive, twist_negative, twist_moving, hypothesis_count };
 
 inline float angle( float value ) {
     value = std::fmod( value, 360.f );
@@ -57,6 +58,8 @@ struct sample {
     unsigned start_feet_mask{};
     float layer_offset{};
     bool layer_valid{};
+    float twist_positive_yaw{}, twist_negative_yaw{}, twist_moving_yaw{};
+    bool twist_standing_valid{}, twist_moving_valid{};
     bool reliable_move{ true }, position_valid{};
     float position_x{}, position_y{}, position_z{};
 };
@@ -85,6 +88,19 @@ inline bool valid( const sample& s ) {
 }
 inline context classify( const sample& s ) {
     return !s.grounded ? airborne : s.fake_walk ? fakewalking : s.speed > .1f ? moving : standing;
+}
+
+// The moving-body anchor is an estimate, not the opponent's hidden feet state.
+inline void model_twist( sample& s, const twist_math::sample& input ) {
+    s.twist_standing_valid = s.twist_moving_valid = false;
+    twist_math::result predicted{};
+    if ( !s.grounded || s.fake_walk || !twist_math::simulate( input, predicted ) ) return;
+    if ( classify( s ) == standing ) {
+        s.twist_standing_valid = twist_math::select_standing_yaw( predicted, 1, 85.f, s.twist_positive_yaw ) &&
+            twist_math::select_standing_yaw( predicted, -1, 85.f, s.twist_negative_yaw );
+    } else if ( classify( s ) == moving ) {
+        s.twist_moving_valid = twist_math::select_yaw( s.eye, input.feet_yaw, predicted, s.twist_moving_yaw );
+    }
 }
 
 struct state {
@@ -202,7 +218,8 @@ struct state {
             s.away + 180.f, last_move_yaw, s.velocity_yaw + 90.f, s.velocity_yaw - 90.f, s.eye + moving_offset,
             s.start_feet_yaw[ 0 ], s.start_feet_yaw[ 1 ], s.start_feet_yaw[ 2 ], s.start_feet_yaw[ 3 ],
             s.start_feet_yaw[ 4 ], s.start_feet_yaw[ 5 ], s.start_feet_yaw[ 6 ], s.start_feet_yaw[ 7 ],
-            s.eye + s.layer_offset, s.eye - s.layer_offset, twist_center
+            s.eye + s.layer_offset, s.eye - s.layer_offset, twist_center,
+            s.twist_positive_yaw, s.twist_negative_yaw, s.twist_moving_yaw
         };
         float best = -1000.f;
         for ( int i = 0; i < hypothesis_count; ++i ) {
@@ -213,6 +230,9 @@ struct state {
                  ( !s.layer_valid || !s.grounded || !feature_helpers::is_finite( s.layer_offset ) ||
                    std::fabs( s.layer_offset ) <= .001f || std::fabs( s.layer_offset ) > 60.f ) ) continue;
             if ( i == twist_midpoint && !out.alternating ) continue;
+            if ( ( ( i == twist_positive || i == twist_negative ) && ( movement != standing || !s.twist_standing_valid ) ) ||
+                 ( i == twist_moving && ( movement != moving || !s.twist_moving_valid ) ) ||
+                 ( i >= twist_positive && ( !feature_helpers::is_finite( candidates[ i ] ) || std::fabs( candidates[ i ] ) > 180.f ) ) ) continue;
             if ( ( i == last_move && !last_valid ) || ( i == learned && !learned_valid ) ||
                  ( ( i == velocity_left || i == velocity_right ) && ( movement != airborne || !s.velocity_valid ) ) ) continue;
             const float yaw = angle( candidates[ i ] );
@@ -223,6 +243,10 @@ struct state {
             if ( i == layer_side ) score = movement == moving ? 3.1f : 1.35f;
             if ( i == last_move && !learned_valid && movement == standing && s.time - last_move_time <= .22f ) score = 1.6f;
             if ( i == twist_midpoint ) score = distance( yaw, s.body_yaw ) <= 12.f ? -.1f : ( movement == moving ? 3.05f : 1.5f );
+            // Hidden commands and strength are unknown, so prefer existing evidence
+            // until feedback makes a modeled candidate more plausible.
+            if ( i == twist_positive || i == twist_negative ) score = .75f;
+            if ( i == twist_moving ) score = 2.9f;
             if ( out.alternating && i == mirror ) score += .5f;
             if ( movement == airborne && ( i == velocity_left || i == velocity_right ) ) score += .5f;
             for ( const auto& event : events ) {

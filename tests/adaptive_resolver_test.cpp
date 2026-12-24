@@ -138,6 +138,39 @@ int main( ) {
     twist.time -= .05f; assert( player.alternates() && distance( player.choose( twist, false ).yaw, -160.f ) < .01f );
     player.clear( );
 
+    // Standing twist uses the same 85% edge and dynamic width as the local anti-aim.
+    sample modeled{ 90.f, 0.f, 0.f, 0.f, 0.f, 0.f, true, false, false };
+    twist_math::sample model{ 0.f, 0.f, 0.f, .5f, .5f, .5f, .4f, -58.f, 58.f, 0.f, 1.f / 64.f, true };
+    model_twist( modeled, model );
+    assert( modeled.twist_standing_valid && !modeled.twist_moving_valid );
+    assert( distance( modeled.twist_positive_yaw, 36.618f ) < .01f );
+    assert( distance( modeled.twist_negative_yaw, -36.618f ) < .01f );
+    auto modeled_pick = player.choose( modeled, false );
+    assert( modeled_pick.candidate == body );
+    player.add_feedback( 70, modeled_pick.movement, modeled_pick.candidate, modeled_pick.yaw, modeled.body_yaw, modeled.eye, modeled.time, false );
+    modeled_pick = player.choose( modeled, false );
+    assert( modeled_pick.candidate == twist_positive );
+    player.add_feedback( 71, modeled_pick.movement, modeled_pick.candidate, modeled_pick.yaw, modeled.body_yaw, modeled.eye, modeled.time, false );
+    assert( player.choose( modeled, false ).candidate == twist_negative );
+    assert( player.choose( modeled, true ).candidate == body );
+    player.clear( );
+
+    // The moving branch reproduces select_yaw when the estimated feet differ.
+    modeled.speed = model.speed = 100.f; modeled.eye = model.eye_yaw = 80.f;
+    model.walk_fraction = model.crouch_fraction = model.walk_run = model.duck = 0.f;
+    model_twist( modeled, model );
+    assert( modeled.twist_moving_valid && !modeled.twist_standing_valid );
+    assert( distance( modeled.twist_moving_yaw, 57.f ) < .01f );
+    assert( player.choose( modeled, false ).candidate == body );
+    player.add_feedback( 73, moving, body, modeled.body_yaw, modeled.body_yaw, modeled.eye, modeled.time, false );
+    assert( player.choose( modeled, false ).candidate == twist_moving );
+    modeled.grounded = false; model_twist( modeled, model );
+    assert( !modeled.twist_moving_valid && player.choose( modeled, false ).candidate != twist_moving );
+    modeled.grounded = true; modeled.fake_walk = true; model_twist( modeled, model );
+    assert( !modeled.twist_moving_valid );
+    modeled.fake_walk = false; model.interval = std::numeric_limits<float>::quiet_NaN();
+    model_twist( modeled, model ); assert( !modeled.twist_moving_valid );
+
     s = { 20.f, -179.f, 179.f, 100.f, 0.f, 0.f, true, false, true };
     player.observe( s );
     first = player.choose( s, false );

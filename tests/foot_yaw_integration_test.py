@@ -23,8 +23,8 @@ pre = r'''
 constexpr int FL_ONGROUND=1;
 struct vec3_t { float x{},y{},z{}; float length_2d()const{return std::sqrt(x*x+y*y);} };
 struct Layer {int m_sequence{24};float m_weight{},m_playback_rate{.02f},m_cycle{.37f};};
-struct CCSGOPlayerAnimState{float m_aim_yaw_max{58.f};};
-struct Player {int id{1};CCSGOPlayerAnimState state{};int index(){return id;}CCSGOPlayerAnimState* m_PlayerAnimState(){return &state;}};
+struct CCSGOPlayerAnimState{float m_aim_yaw_min{-58.f},m_aim_yaw_max{58.f},m_walk_fraction{},m_crouch_fraction{},m_walk_run_transition{},m_dip_cycle{};};
+struct Player {int id{1};bool anim_available{true};CCSGOPlayerAnimState state{};int index(){return id;}CCSGOPlayerAnimState* m_PlayerAnimState(){return anim_available?&state:nullptr;}};
 struct LagRecord {
  Player* m_player{};int m_flags{1},m_pred_flags{1},m_lag{1};bool m_dormant{},m_fake_walk{},m_shot{},m_resolver_body_update{};
  float m_sim_time{1},m_pred_time{1},m_anim_time{1},m_network_yaw{20},m_body{},m_away{};
@@ -75,6 +75,27 @@ int main(){
  auto last=std::make_shared<LagRecord>(*first);last->m_sim_time=last->m_pred_time=10.1f;last->m_anim_time=10.1f;last->m_body=50.f;last->m_origin={20,0,0};last->m_pred_origin=last->m_origin;data.m_records.push_front(last);resolver.ObserveNetworkRecord(&player,last.get());assert(data.m_resolver_state.last_move_yaw==50.f);
  auto stopped=std::make_shared<LagRecord>(*last);stopped->m_sim_time=stopped->m_pred_time=10.5f;stopped->m_anim_time=10.5f;stopped->m_body=90.f;stopped->m_origin={21,0,0};stopped->m_pred_origin=stopped->m_origin;stopped->m_anim_velocity={0,0,0};data.m_records.push_front(stopped);resolver.ResolveAngles(&player,stopped.get());assert(stopped->m_resolver_hypothesis==adaptive_resolver::last_move&&stopped->m_eye_angles.y==50.f);
  stopped->m_pred_time=11.f;stopped->m_pred_origin={200,0,0};resolver.ResolveAngles(&player,stopped.get());assert(stopped->m_resolver_hypothesis!=adaptive_resolver::last_move);
+ // The modeled standing twist enters the real resolver only with recent network evidence.
+ data.m_resolver_state.clear();auto anchor=std::make_shared<LagRecord>();anchor->m_player=&player;anchor->m_sim_time=anchor->m_pred_time=20.f;anchor->m_lag=1;anchor->m_body=0.f;anchor->m_network_yaw=0.f;anchor->m_anim_velocity={100,0,0};data.m_records={anchor};resolver.ObserveNetworkRecord(&player,anchor.get());
+ auto preceding=std::make_shared<LagRecord>(*anchor);preceding->m_sim_time=preceding->m_pred_time=20.35f;preceding->m_anim_velocity={0,0,0};
+ auto modeled=std::make_shared<LagRecord>(*preceding);modeled->m_sim_time=modeled->m_pred_time=20.4f;modeled->m_anim_time=20.4f;data.m_records={modeled,preceding};
+ resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis==adaptive_resolver::last_move);
+ data.m_resolver_state.add_feedback(71,modeled->m_resolver_context,modeled->m_resolver_hypothesis,modeled->m_eye_angles.y,modeled->m_body,modeled->m_network_yaw,modeled->m_sim_time,false);
+ resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis==adaptive_resolver::twist_positive&&std::fabs(modeled->m_eye_angles.y-48.45f)<.01f);
+ data.m_resolver_state.add_feedback(72,modeled->m_resolver_context,modeled->m_resolver_hypothesis,modeled->m_eye_angles.y,modeled->m_body,modeled->m_network_yaw,modeled->m_sim_time,false);
+ resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis==adaptive_resolver::twist_negative);
+ modeled->m_resolver_body_update=true;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis==adaptive_resolver::body);modeled->m_resolver_body_update=false;
+ modeled->m_pred_time=21.f;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis!=adaptive_resolver::twist_negative&&modeled->m_resolver_hypothesis!=adaptive_resolver::twist_positive);modeled->m_pred_time=modeled->m_sim_time;
+ preceding->m_dormant=true;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis!=adaptive_resolver::twist_negative&&modeled->m_resolver_hypothesis!=adaptive_resolver::twist_positive);preceding->m_dormant=false;
+ player.anim_available=false;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis!=adaptive_resolver::twist_negative&&modeled->m_resolver_hypothesis!=adaptive_resolver::twist_positive);player.anim_available=true;
+ modeled->m_origin={200,0,0};resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis!=adaptive_resolver::twist_negative&&modeled->m_resolver_hypothesis!=adaptive_resolver::twist_positive);modeled->m_origin={0,0,0};
+ modeled->m_shot=true;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_mode==Modes::RESOLVE_SHOT&&modeled->m_eye_angles.y==0.f);modeled->m_shot=false;
+ resolver.overridden=true;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_eye_angles.y==30.f&&modeled->m_resolver_hypothesis==-1);
+ // Moving twist uses the original moving selector after the current body yaw misses.
+ resolver.overridden=false;data.m_resolver_state.clear();auto walking=std::make_shared<LagRecord>(*anchor);walking->m_sim_time=walking->m_pred_time=30.f;walking->m_network_yaw=80.f;auto walk_before=std::make_shared<LagRecord>(*walking);walk_before->m_sim_time=walk_before->m_pred_time=30.f-1.f/64.f;data.m_records={walking,walk_before};
+ resolver.ResolveAngles(&player,walking.get());assert(walking->m_resolver_hypothesis==adaptive_resolver::body);
+ data.m_resolver_state.add_feedback(74,walking->m_resolver_context,walking->m_resolver_hypothesis,walking->m_eye_angles.y,walking->m_body,walking->m_network_yaw,walking->m_sim_time,false);
+ resolver.ResolveAngles(&player,walking.get());assert(walking->m_resolver_hypothesis==adaptive_resolver::twist_moving&&std::fabs(walking->m_eye_angles.y-57.f)<.01f);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='csgo-foot-yaw-') as tmp:
