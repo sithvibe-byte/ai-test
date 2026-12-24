@@ -42,6 +42,7 @@ jobs:
           python3 tests/foot_yaw_model_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/body_preference_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/aimbot_debug_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/head_miss_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aim_alignment_integration_test.py "$RUNNER_TEMP/fakelag-upstream"

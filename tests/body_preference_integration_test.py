@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Exercise actual hitbox setup and scanning with controlled hit traces."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 root = Path(sys.argv[1])
 source = (root / 'aimbot.cpp').read_text(encoding='utf-8')
+header = (root / 'aimbot.h').read_text(encoding='utf-8')
+declaration = re.search(r'void SetupHitboxes\s*\([^;]+\);', header)
+if not declaration:
+    raise SystemExit('SetupHitboxes declaration not found')
 setup = source[source.index('void AimPlayer::SetupHitboxes('):source.index('\nvoid Aimbot::init(', source.index('void AimPlayer::SetupHitboxes('))]
 scan = source[source.index('bool AimPlayer::GetBestAimPosition('):source.index('\nbool Aimbot::SelectTarget(', source.index('bool AimPlayer::GetBestAimPosition('))]
 pre = r'''
@@ -33,7 +38,7 @@ struct Client {int m_weapon_id{};Player* m_local{};} g_cl;
 struct Input {bool GetKeyState(float){return false;}} g_input;
 bool block_body{};
 struct AimPlayer {Player* m_player{};std::vector<HitscanBox_t> m_hitboxes;std::deque<float> m_prefer_stand,m_prefer_air;
- void SetupHitboxes(LagRecord*,bool,bool);bool GetBestAimPosition(vec3_t&,float&,int&,LagRecord*);
+ HITBOX_DECLARATION bool GetBestAimPosition(vec3_t&,float&,int&,LagRecord*);
  bool SetupHitboxPoints(LagRecord*,void*,int index,std::vector<vec3_t>& points,int& group){points={{float(index),0,0}};group=index;return true;}
 };
 namespace penetration {
@@ -41,7 +46,7 @@ namespace penetration {
  struct PenetrationOutput_t {Player* m_target{};float m_damage{};int m_hitgroup{-1};bool m_pen{};};
  bool run(PenetrationInput_t* in,PenetrationOutput_t* out){int index=int(in->m_pos.x);if(block_body && index!=HITBOX_HEAD)return false;out->m_target=in->m_target;out->m_hitgroup=index;out->m_damage=index==HITBOX_HEAD?100.f:30.f;return out->m_damage>=in->m_damage;}
 }
-'''
+'''.replace('HITBOX_DECLARATION', declaration.group())
 post = r'''
 int main(){
  Player target,local;g_cl.m_local=&local;LagRecord record;record.m_player=&target;AimPlayer a;a.m_player=&target;
@@ -49,6 +54,7 @@ int main(){
  cfg.hitbox.active[0]=true;cfg.hitbox.active[2]=true;
  vec3_t pos;float damage;int group;
  auto check=[&](bool history,bool pref,int expected){a.SetupHitboxes(&record,history,pref);assert(a.GetBestAimPosition(pos,damage,group,&record));assert(group==expected);};
+ a.SetupHitboxes(&record,false);assert(a.GetBestAimPosition(pos,damage,group,&record)&&group==HITBOX_HEAD);
  check(false,false,HITBOX_HEAD);check(false,true,HITBOX_BODY);
  block_body=true;check(false,true,HITBOX_HEAD);block_body=false;
  cfg.minimal_damage.value=40;check(false,true,HITBOX_HEAD);cfg.minimal_damage.value=20;

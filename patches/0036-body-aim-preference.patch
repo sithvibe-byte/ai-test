@@ -108,7 +108,7 @@ index 0a3d6fc..3593572 100644
  	void OnNetUpdate( Player* player );
  	void OnRoundStart( Player* player );
 -	void SetupHitboxes( LagRecord* record, bool history );
-+	void SetupHitboxes( LagRecord* record, bool history, bool prefer_body );
++	void SetupHitboxes( LagRecord* record, bool history, bool prefer_body = false );
  	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points, int& hitgroup );
  	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points ) {
  		int hitgroup{};
