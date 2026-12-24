@@ -47,6 +47,7 @@ jobs:
           python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/body_preference_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/penetration_hitchance_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/penetration_armor_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_debug_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/head_miss_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_log_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -238,6 +239,8 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0046-scan-performance.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0047-raxt-features.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0048-taco-accuracy.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h

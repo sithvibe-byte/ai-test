@@ -1,0 +1,27 @@
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -731,6 +731,12 @@
+ 
+ 		bool on = g_menu.main.aimbot.hitchance.get( ) && g_menu.main.config.mode.get( ) == 0;
+ 		bool hit = on && CheckHitchance( m_target, m_angle, best.hitgroup, best.scan );
++        // Keep manual fire available, but do not redirect it to a target that
++        // did not pass the enabled hitchance and damage checks.
++        if ( on && !hit ) {
++            m_target = nullptr;
++            m_record = nullptr;
++        }
+ 
+ 		// if we can scope.
+ 		bool can_scope = !g_cl.m_local->m_bIsScoped( ) && ( g_cl.m_weapon_id == AUG || g_cl.m_weapon_id == SG553 || g_cl.m_weapon_type == WEAPONTYPE_SNIPER_RIFLE );
+--- a/penetration.cpp
++++ b/penetration.cpp
+@@ -68,7 +68,8 @@
+ 		else
+ 			new_damage = damage * ratio;
+ 
+-		if( ( ( damage - new_damage ) * ( heavy_ratio * bonus_ratio ) ) > armor )
++        // Heavy armor's 0.85 health multiplier does not increase armor spent.
++		if( ( ( damage - damage * ratio ) * ( heavy_ratio * bonus_ratio ) ) > armor )
+ 			new_damage = damage - ( armor / bonus_ratio );
+ 
+ 		damage = new_damage;
