@@ -1,0 +1,228 @@
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -592,8 +592,9 @@
+ 		// this player broke lagcomp.
+ 		// his bones have been resetup by our lagcomp.
+ 		// therfore now only the front record is valid.
+-		if ( g_menu.main.aimbot.lagfix.get( ) && g_lagcomp.StartPrediction( t ) ) {
+-			LagRecord *front = t->m_records.front( ).get( );
++		LagRecord *predicted = g_menu.main.aimbot.lagfix.get( ) ? g_lagcomp.StartPrediction( t ) : nullptr;
++		if ( predicted ) {
++			LagRecord *front = predicted;
+ 
+ 			t->SetupHitboxes( front, false );
+ 			if ( t->m_hitboxes.empty( ) )
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -49,6 +49,7 @@
+     CCSGOPlayerAnimState m_resolver_anim_state{};
+     bool m_resolver_anim_valid{};
+ 	records_t m_records;
++	LagRecord m_predicted_record{};
+ 
+ 	// aimbot data.
+ 	hitboxcan_t m_hitboxes;
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -994,7 +994,7 @@
+ 
+ 	if( g_menu.main.antiaim.fake_yaw.get( ) ) {
+ 		// do not allow 2 consecutive sendpacket true if faking angles.
+-		if( *g_cl.m_packet && g_cl.m_old_packet )
++		if( *g_cl.m_packet && g_cl.m_old_packet && g_cl.m_lag < g_cl.m_max_lag )
+ 			*g_cl.m_packet = false;
+ 
+ 		// run the real on sendpacket false.
+@@ -1107,7 +1107,7 @@
+ 	// fake-lag enabled.
+ 	if( g_menu.main.antiaim.lag_enable.get( ) && !g_csgo.m_gamerules->m_bFreezePeriod( ) && !( g_cl.m_flags & FL_FROZEN ) ) {
+ 		// limit of lag.
+-		int limit = std::min( ( int )g_menu.main.antiaim.lag_limit.get( ), g_cl.m_max_lag );
++		int limit = std::max( 1, std::min( ( int )g_menu.main.antiaim.lag_limit.get( ), g_cl.m_max_lag ) );
+ 
+ 		// indicates wether to lag or not.
+ 		bool active{ };
+@@ -1156,12 +1156,10 @@
+ 
+ 			// random.
+ 			else if( mode == 2 ) {
+-				// compute new factor.
+-				if( g_cl.m_lag >= m_random_lag )
+-					m_random_lag = g_csgo.RandomInt( 2, limit );
+-
+-				// factor not met, keep choking.
+-				else *g_cl.m_packet = false;
++				// Pick one target per burst; reselect if the configured limit changes.
++				if( m_random_lag < 1 || m_random_lag > limit )
++					m_random_lag = g_csgo.RandomInt( std::min( 2, limit ), limit );
++				*g_cl.m_packet = g_cl.m_lag >= m_random_lag;
+ 			}
+ 
+ 			// break step.
+@@ -1220,4 +1218,8 @@
+ 		// disable firing, since we cannot choke the last packet.
+ 		g_cl.m_weapon_fire = false;
+ 	}
++
++	// Non-final commands cannot be sent by the engine.
++	if( !*g_cl.m_final_packet )
++		*g_cl.m_packet = false;
+ }
+\ No newline at end of file
+--- a/client.cpp
++++ b/client.cpp
+@@ -278,6 +278,7 @@
+ 
+ 	// this packet will be sent.
+ 	if( *m_packet ) {
++		g_hvh.m_random_lag = 0;
+ 		g_hvh.m_step_switch = ( bool ) g_csgo.RandomInt( 0, 1 );
+ 
+ 		// we are sending a packet, so this will be reset soon.
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -3,15 +3,15 @@
+ 
+ LagCompensation g_lagcomp{};;
+ 
+-bool LagCompensation::StartPrediction( AimPlayer* data ) {
++LagRecord* LagCompensation::StartPrediction( AimPlayer* data ) {
+ 	// we have no data to work with.
+ 	// this should never happen if we call this
+ 	if( data->m_records.empty( ) )
+-		return false;
++		return nullptr;
+ 
+ 	// meme.
+ 	if( data->m_player->dormant( ) )
+-		return false;
++		return nullptr;
+ 
+ 	// compute the true amount of updated records
+ 	// since the last time the player entered pvs.
+@@ -26,8 +26,10 @@
+ 		++size;
+ 	}
+ 
+-	// get first record.
+-	LagRecord* record = data->m_records[ 0 ].get( );
++	// Predict on per-player storage so saved network bones and poses stay unchanged.
++	LagRecord* source = data->m_records[ 0 ].get( );
++	data->m_predicted_record = *source;
++	LagRecord* record = &data->m_predicted_record;
+ 
+ 	// reset all prediction related variables.
+ 	// this has been a recurring problem in all my hacks lmfao.
+@@ -36,20 +38,23 @@
+ 
+ 	// check if lc broken.
+ 	if( size > 1 && ( ( record->m_origin - data->m_records[ 1 ]->m_origin ).length_sqr( ) > 4096.f 
+-		|| size > 2 && ( data->m_records[ 1 ]->m_origin - data->m_records[ 2 ]->m_origin ).length_sqr( ) > 4096.f ) )
++		|| ( size > 2 && ( data->m_records[ 1 ]->m_origin - data->m_records[ 2 ]->m_origin ).length_sqr( ) > 4096.f ) ) )
+ 		record->m_broke_lc = true;
+ 
++	// History consumers still need the lag-compensation boundary.
++	source->m_broke_lc = record->m_broke_lc;
++
+ 	// we are not breaking lagcomp at this point.
+ 	// return false so it can aim at all the records it once
+ 	// since server-sided lagcomp is still active and we can abuse that.
+ 	if( !record->m_broke_lc )
+-		return false;
++		return nullptr;
+ 
+ 	int simulation = game::TIME_TO_TICKS( record->m_sim_time );
+ 
+ 	// this is too much lag to fix.
+ 	if( std::abs( g_cl.m_arrival_tick - simulation ) >= 128 )
+-		return true;
++		return record;
+ 
+ 	// compute the amount of lag that we will predict for, if we have one set of data, use that.
+ 	// if we have more data available, use the prevoius lag delta to counter weird fakelags that switch between 14 and 2.
+@@ -67,12 +72,12 @@
+ 	// that means that we can shoot now and when our shot will get processed
+ 	// the origin will still be valid, therefore we do not have to predict.
+ 	if( g_cl.m_latency_ticks <= lag - updatedelta )
+-		return true;
++		return record;
+ 
+ 	// the next update will come in, wait for it.
+ 	int next = record->m_tick + 1;
+ 	if( next + lag >= g_cl.m_arrival_tick )
+-		return true;
++		return record;
+ 
+ 	float change = 0.f, dir = 0.f;
+ 
+@@ -149,6 +154,10 @@
+ 	}*/
+ 
+ 	int pred = 0;
++	float strafe_mod = 1.f;
++	// Only infer a repeated jump when the last observed update landed.
++	const bool landed = size > 1 && !( data->m_records[ 1 ]->m_flags & FL_ONGROUND ) &&
++		( record->m_flags & FL_ONGROUND );
+ 
+ 	// start our predicton loop.
+ 	while( true ) {
+@@ -203,8 +212,8 @@
+ 						record->m_pred_velocity *= ( max / speed );
+ 				}
+ 
+-				// assume the player is bunnyhopping here so set the upwards impulse.
+-				record->m_pred_velocity.z = g_csgo.sv_jump_impulse->GetFloat( );
++				// A ground record alone is not evidence of another jump.
++				record->m_pred_velocity.z = landed ? g_csgo.sv_jump_impulse->GetFloat( ) : 0.f;
+ 			}
+ 
+ 			// we are not on the ground
+@@ -222,11 +231,9 @@
+ 				float abschange = std::abs( change );
+ 
+ 				if( abschange <= ideal || abschange >= 30.f ) {
+-					static float mod{ 1.f };
+-
+-					dir  += ( ideal * mod );
+-					smove = 450.f * mod;
+-					mod  *= -1.f;
++					dir  += ( ideal * strafe_mod );
++					smove = 450.f * strafe_mod;
++					strafe_mod *= -1.f;
+ 				}
+ 
+ 				else if( change > 0.f )
+@@ -267,7 +274,7 @@
+         g_bones.setup( data->m_player, nullptr, record );
+     }
+     if ( state ) std::memcpy( state, &backup, sizeof( CCSGOPlayerAnimState ) );
+-	return true;
++	return record;
+ }
+ 
+ void LagCompensation::PlayerMove( LagRecord* record ) {
+--- a/lagcomp.h
++++ b/lagcomp.h
+@@ -12,7 +12,7 @@
+ 	};
+ 
+ public:
+-	bool StartPrediction( AimPlayer* player );
++	LagRecord* StartPrediction( AimPlayer* player );
+ 	void PlayerMove( LagRecord* record );
+ 	void AirAccelerate( LagRecord* record, ang_t angle, float fmove, float smove );
+ 	void PredictAnimations( CCSGOPlayerAnimState* state, LagRecord* record );
+--- a/knifebot.cpp
++++ b/knifebot.cpp
+@@ -16,8 +16,9 @@
+ 			continue;
+ 
+ 		// see if target broke lagcomp.
+-		if( g_menu.main.aimbot.lagfix.get( ) && g_lagcomp.StartPrediction( t ) ) {
+-			LagRecord* front = t->m_records.front( ).get( );
++		LagRecord* predicted = g_menu.main.aimbot.lagfix.get( ) ? g_lagcomp.StartPrediction( t ) : nullptr;
++		if( predicted ) {
++			LagRecord* front = predicted;
+ 
+ 			if ( !front->cache( ) )
+ 				continue;

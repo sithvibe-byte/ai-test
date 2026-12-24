@@ -1,0 +1,39 @@
+diff --git a/resolver.cpp b/resolver.cpp
+index 482a8a4..d4f2b16 100644
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -313,8 +313,33 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+         std::copy( record->m_start_feet_yaw.begin( ), record->m_start_feet_yaw.end( ), sample.start_feet_yaw );
+     }
+ 
+-    auto& state = data->m_resolver_state;
+     const bool network_record = !predicted && !data->m_records.empty( ) && data->m_records.front( ).get( ) == record;
++    // Add a layer-derived yaw hypothesis only for continuous, grounded network records.
++    if ( network_record && data->m_player == player && sample.grounded && data->m_records.size( ) >= 2 ) {
++        const LagRecord* previous = data->m_records[ 1 ].get( );
++        if ( previous && previous->m_player == player && !previous->m_dormant && ( previous->m_flags & FL_ONGROUND ) &&
++             feature_helpers::is_finite( previous->m_sim_time ) && feature_helpers::is_finite( record->m_sim_time ) &&
++             record->m_sim_time > previous->m_sim_time && record->m_sim_time - previous->m_sim_time <= .35f ) {
++            const CCSGOPlayerAnimState* anim = player->m_PlayerAnimState( );
++            adaptive_resolver::layer_input input{};
++            input.speed = record->m_velocity.length_2d( );
++            input.movement_weight = record->m_layers[ 6 ].m_weight;
++            input.strafe_weight = record->m_layers[ 7 ].m_weight;
++            input.lean_weight = record->m_layers[ 12 ].m_weight;
++            input.max_yaw = anim ? anim->m_aim_yaw_max : 58.f;
++            input.lag = record->m_lag;
++            input.adjust_sequence = record->m_layers[ 3 ].m_sequence;
++            input.adjust_weight = record->m_layers[ 3 ].m_weight;
++            input.adjust_cycle = record->m_layers[ 3 ].m_cycle;
++            input.shot = record->m_shot;
++            input.previous_shot = previous->m_shot;
++            const auto layer = adaptive_resolver::layer_offset( input );
++            sample.layer_valid = layer.valid;
++            sample.layer_offset = layer.offset;
++        }
++    }
++
++    auto& state = data->m_resolver_state;
+     if ( network_record && adaptive_resolver::valid( sample ) &&
+          ( !state.have_previous || sample.time != state.last_time ) ) {
+         const float gap = sample.time - state.last_time;

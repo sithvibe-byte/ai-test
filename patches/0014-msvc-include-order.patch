@@ -1,0 +1,23 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 8f6418d..a1890c2 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -1,6 +1,6 @@
++#include "includes.h"
+ #include "multipoint_math.h"
+ #include "hitscan_math.h"
+-#include "includes.h"
+ #include "hitchance_math.h"
+ 
+ Aimbot g_aimbot{ };;
+diff --git a/hvh.cpp b/hvh.cpp
+index c5eb5a4..f93e8c5 100644
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -1,5 +1,5 @@
+-#include "gk_options.h"
+ #include "includes.h"
++#include "gk_options.h"
+ 
+ HVH g_hvh{ };;
+ 

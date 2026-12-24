@@ -1,0 +1,131 @@
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -95,6 +95,26 @@
+ 
+ 		// compute the direction change per tick.
+ 		change = feature_helpers::safe_turn_change( math::NormalizedAngle( dir - prevdir ), dt, g_csgo.m_globals->m_interval );
++
++        // The supplied extrapolator blends two consecutive turns only while their directions agree.
++        if ( size > 2 ) {
++            LagRecord* previous = data->m_records[ 1 ].get( );
++            LagRecord* older = data->m_records[ 2 ].get( );
++            const float interval = g_csgo.m_globals->m_interval;
++            const float older_dt = previous->m_sim_time - older->m_sim_time;
++            const float speed0 = record->m_velocity.length_2d( );
++            const float speed1 = previous->m_velocity.length_2d( );
++            const float speed2 = older->m_velocity.length_2d( );
++            if ( feature_helpers::is_finite( dt ) && feature_helpers::is_finite( older_dt ) &&
++                 feature_helpers::is_finite( interval ) && interval > 0.f && dt > 0.f && older_dt > 0.f &&
++                 dt <= interval * 32.f && older_dt <= interval * 32.f &&
++                 feature_helpers::is_finite( speed0 ) && feature_helpers::is_finite( speed1 ) &&
++                 feature_helpers::is_finite( speed2 ) && speed0 >= 5.f && speed1 >= 5.f && speed2 >= 5.f ) {
++                const float older_yaw = math::rad_to_deg( std::atan2( older->m_velocity.y, older->m_velocity.x ) );
++                const float older_change = feature_helpers::safe_turn_change( math::NormalizedAngle( prevdir - older_yaw ), older_dt, interval );
++                change = feature_helpers::smooth_turn_change( change, older_change );
++            }
++        }
+ 	}
+ 
+ 	if( std::abs( change ) > 6.f )
+diff --git a/penetration.cpp b/penetration.cpp
+--- a/penetration.cpp
++++ b/penetration.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "feature_helpers.h"
+ 
+ float penetration::scale( Player* player, float damage, float armor_ratio, int hitgroup ) {
+ 	bool  has_heavy_armor;
+@@ -27,7 +28,7 @@
+ 	// scale damage based on hitgroup.
+ 	switch( hitgroup ) {
+ 	case HITGROUP_HEAD:
+-		damage *= 4.f;
++		damage *= has_heavy_armor ? 2.f : 4.f;
+ 		break;
+ 
+ 	case HITGROUP_STOMACH:
+@@ -159,8 +160,9 @@
+ 	// set some local vars.
+ 	pos         = player->m_vecOrigin( ) + ( ( player->m_vecMins( ) + player->m_vecMaxs( ) ) * 0.5f );
+ 	to          = pos - start;
+-	dir         = start - end;
++	dir         = end - start;
+ 	len         = dir.normalize( );
++    if ( !feature_helpers::is_finite( len ) || len <= 0.f ) return;
+ 	range_along = dir.dot( to );
+ 
+ 	// off start point.
+@@ -177,7 +179,7 @@
+ 		range  = ( pos - on_ray ).length( );
+ 	}
+ 
+-	if( /*min <= range &&*/ range <= 60.f ) {
++	if( min <= range && range <= 60.f ) {
+ 		// clip to player.
+ 		g_csgo.m_engine_trace->ClipRayToEntity( Ray( start, end ), mask, player, &new_trace );
+ 
+@@ -188,6 +190,7 @@
+ 
+ bool penetration::run( PenetrationInput_t* in, PenetrationOutput_t* out ) {
+     static CTraceFilterSkipTwoEntities_game filter{};
++    if ( !in || !out || !in->m_from || !g_csgo.m_engine_trace ) return false;
+ 
+ 	int			  pen{ 4 }, enter_material, exit_material;
+ 	float		  damage, penetration, penetration_mod, player_damage, remaining, trace_len{}, total_pen_mod, damage_mod, modifier, damage_lost;
+@@ -220,6 +223,7 @@
+ 		start = in->m_from->GetShootPosition( );
+ 	}
+ 
++    if ( !weapon || !weapon_info ) return false;
+ 	zeus = weapon->m_iItemDefinitionIndex( ) == ZEUS;
+ 
+ 	// check if it's an actual gun.
+@@ -231,7 +235,7 @@
+ 	penetration = weapon_info->m_penetration;
+ 
+     // used later in calculations.
+-    penetration_mod = std::max( 0.f, ( 3.f / penetration ) * 1.25f );
++    penetration_mod = penetration > 0.f ? std::max( 0.f, ( 3.f / penetration ) * 1.25f ) : 0.f;
+ 
+ 	// get direction to end point.
+ 	dir = ( in->m_pos - start ).normalized( );
+@@ -324,10 +328,11 @@
+ 			return false;
+ 
+ 		// get surface at entry point.
++        if ( !g_csgo.m_phys_props ) return false;
+ 		enter_surface = g_csgo.m_phys_props->GetSurfaceData( trace.m_surface.m_surface_props );
+ 
+ 		// this happens when we're too far away from a surface and can penetrate walls or the surface's pen modifier is too low.
+-		if( ( trace_len > 3000.f && penetration ) || enter_surface->m_game.m_penetration_modifier < 0.1f )
++		if( !enter_surface || ( trace_len > 3000.f && penetration ) || enter_surface->m_game.m_penetration_modifier < 0.1f )
+ 			return false;
+ 
+ 		// store data about surface flags / contents.
+@@ -346,13 +351,12 @@
+ 			return false;
+ 
+ 		// try to penetrate object.
+-		if( !TraceToExit( trace.m_endpos, dir, pen_end, &trace, &exit_trace ) ) {
+-			if( !( g_csgo.m_engine_trace->GetPointContents( pen_end, CS_MASK_SHOOT ) & CS_MASK_SHOOT ) )
+-				return false;
+-		}
++		if( !TraceToExit( trace.m_endpos, dir, pen_end, &trace, &exit_trace ) )
++            return false;
+ 
+ 		// get surface / material at exit point.
+ 		exit_surface  = g_csgo.m_phys_props->GetSurfaceData( exit_trace.m_surface.m_surface_props );
++        if ( !exit_surface ) return false;
+         exit_material = exit_surface->m_game.m_material;
+ 
+         // todo - dex; check for CHAR_TEX_FLESH and ff_damage_bullet_penetration / ff_damage_reduction_bullets convars?
+@@ -382,6 +386,7 @@
+ 		}
+ 
+ 		// set some local vars.
++        if ( !feature_helpers::is_finite( total_pen_mod ) || total_pen_mod <= 0.f ) return false;
+ 		modifier    = std::max( 0.f, 1.f / total_pen_mod );
+ 		damage_lost = ( ( modifier * 3.f ) * penetration_mod + ( damage * damage_mod ) ) + ( ( ( exit_trace.m_endpos - trace.m_endpos ).length_sqr( ) * modifier ) / 24.f );
+ 

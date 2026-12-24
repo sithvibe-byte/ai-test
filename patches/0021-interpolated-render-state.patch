@@ -1,0 +1,163 @@
+diff --git a/lagrecord.h b/lagrecord.h
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -5,38 +5,49 @@
+ 
+ class BackupRecord {
+ public:
+-	BoneArray  m_bones[ 128 ];
+-	int        m_bone_count;
+-	vec3_t     m_origin, m_abs_origin;
+-	vec3_t     m_mins;
+-	vec3_t     m_maxs;
+-	ang_t      m_abs_ang;
+-
+-public:
+-	__forceinline void store( Player* player ) {
+-
+-		// store bone data.
+-		m_bone_count = player->m_BoneCache( ).m_CachedBoneCount;
+-		memcpy( m_bones, player->m_BoneCache( ).m_pCachedBones, sizeof( BoneArray ) * m_bone_count );
+-
+-		m_origin     = player->m_vecOrigin( );
+-		m_mins       = player->m_vecMins( );
+-		m_maxs       = player->m_vecMaxs( );
+-		m_abs_origin = player->GetAbsOrigin( );
+-		m_abs_ang    = player->GetAbsAngles( );
+-	}
+-
+-	__forceinline void restore( Player* player ) {
+-
+-		// restore bone data.
+-		memcpy( player->m_BoneCache( ).m_pCachedBones, m_bones, sizeof( BoneArray ) * m_bone_count );
+-
+-		player->m_vecOrigin( ) = m_origin;
+-		player->m_vecMins( )   = m_mins;
+-		player->m_vecMaxs( )   = m_maxs;
+-		player->SetAbsAngles( m_abs_ang );
+-		player->SetAbsOrigin( m_origin );
+-	}
++    BoneArray m_bones[ 128 ];
++    BoneArray* m_bone_pointer{};
++    Player* m_owner{};
++    int m_bone_count{};
++    bool m_valid{}, m_bones_valid{};
++    vec3_t m_origin, m_abs_origin, m_mins, m_maxs;
++    ang_t m_abs_ang;
++
++    void invalidate( ) { m_valid = false; }
++
++    __forceinline void store( Player* player ) {
++        m_valid = m_bones_valid = false;
++        if ( !player ) return;
++        auto& cache = player->m_BoneCache( );
++        m_bone_pointer = cache.m_pCachedBones;
++        m_bone_count = cache.m_CachedBoneCount;
++        if ( m_bone_pointer && m_bone_count > 0 && m_bone_count <= 128 ) {
++            std::memcpy( m_bones, m_bone_pointer, sizeof( BoneArray ) * m_bone_count );
++            m_bones_valid = true;
++        }
++        m_origin = player->m_vecOrigin( );
++        m_mins = player->m_vecMins( );
++        m_maxs = player->m_vecMaxs( );
++        m_abs_origin = player->GetAbsOrigin( );
++        m_abs_ang = player->GetAbsAngles( );
++        m_owner = player;
++        m_valid = true;
++    }
++
++    __forceinline void restore( Player* player ) {
++        if ( !m_valid || !player || player != m_owner ) return;
++        player->m_vecOrigin( ) = m_origin;
++        player->m_vecMins( ) = m_mins;
++        player->m_vecMaxs( ) = m_maxs;
++        if ( player->GetAbsAngles( ) != m_abs_ang ) player->SetAbsAngles( m_abs_ang );
++        if ( player->GetAbsOrigin( ) != m_abs_origin ) player->SetAbsOrigin( m_abs_origin );
++        auto& cache = player->m_BoneCache( );
++        if ( m_bones_valid && cache.m_pCachedBones == m_bone_pointer && cache.m_CachedBoneCount == m_bone_count )
++            std::memcpy( cache.m_pCachedBones, m_bones, sizeof( BoneArray ) * m_bone_count );
++        else if ( cache.m_pCachedBones && cache.m_CachedBoneCount > 0 )
++            player->InvalidateBoneCache( );
++        m_valid = false;
++    }
+ };
+ 
+ class LagRecord {
+diff --git a/bonesetup.cpp b/bonesetup.cpp
+--- a/bonesetup.cpp
++++ b/bonesetup.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "bone_cache_isolation.h"
+ 
+ Bones g_bones{};;
+ 
+@@ -42,6 +43,12 @@
+ 	if( !backup_matrix )
+ 		return false;
+ 
++    auto& cache = target->m_BoneCache( );
++    bone_cache_isolation::snapshot< BoneArray, ulong_t > render_cache(
++        cache.m_pCachedBones, cache.m_CachedBoneCount, accessor->m_pBones,
++        accessor->m_ReadableBones, accessor->m_WritableBones,
++        target->m_iMostRecentModelBoneCounter( ), target->m_flLastBoneSetupTime( ) );
++
+ 	// prevent the game from calling ShouldSkipAnimationFrame.
+ 	auto bSkipAnimationFrame = *reinterpret_cast< int* >( uintptr_t( target ) + 0x260 );
+ 	*reinterpret_cast< int* >( uintptr_t( target ) + 0x260 ) = 0;
+@@ -81,5 +88,12 @@
+ 	// allow the game to call ShouldSkipAnimationFrame.
+ 	*reinterpret_cast< int* >( uintptr_t( target ) + 0x260 ) = bSkipAnimationFrame;
+ 
++    // A historical setup can modify the live engine cache even when an output buffer is supplied.
++    if ( !render_cache.restore( cache.m_pCachedBones, cache.m_CachedBoneCount, accessor->m_pBones,
++         accessor->m_ReadableBones, accessor->m_WritableBones,
++         target->m_iMostRecentModelBoneCounter( ), target->m_flLastBoneSetupTime( ) ) ) {
++        target->InvalidateBoneCache( );
++    }
++
+ 	return built;
+ }
+\ No newline at end of file
+diff --git a/client.cpp b/client.cpp
+--- a/client.cpp
++++ b/client.cpp
+@@ -153,29 +153,15 @@
+ }
+ 
+ void Client::BackupPlayers( bool restore ) {
+-	if( restore ) {
+-		// restore stuff.
+-		for( int i{ 1 }; i <= g_csgo.m_globals->m_max_clients; ++i ) {
+-			Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
+-
+-			if( !g_aimbot.IsValidTarget( player ) )
+-				continue;
+-
+-			g_aimbot.m_backup[ i - 1 ].restore( player );
+-		}
+-	}
+-
+-	else {
+-		// backup stuff.
+-		for( int i{ 1 }; i <= g_csgo.m_globals->m_max_clients; ++i ) {
+-			Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
+-
+-			if( !g_aimbot.IsValidTarget( player ) )
+-				continue;
+-
+-			g_aimbot.m_backup[ i - 1 ].store( player );
+-		}
+-	}
++    const int limit = std::min( g_csgo.m_globals->m_max_clients, 64 );
++    if ( !restore ) for ( auto& backup : g_aimbot.m_backup ) backup.invalidate( );
++    for ( int i = 1; i <= limit; ++i ) {
++        BackupRecord& backup = g_aimbot.m_backup[ i - 1 ];
++        Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
++        if ( !g_aimbot.IsValidTarget( player ) ) continue;
++        if ( restore ) backup.restore( player );
++        else backup.store( player );
++    }
+ }
+ 
+ void Client::DoMove( ) {

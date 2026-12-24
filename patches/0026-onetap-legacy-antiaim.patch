@@ -1,0 +1,252 @@
+diff --git a/hvh.cpp b/hvh.cpp
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -178,6 +178,7 @@
+ }
+ 
+ void HVH::UpdateManual( ) {
++	m_ot_start_move_type = g_cl.m_local ? g_cl.m_local->m_MoveType( ) : -1;
+ 	if( !g_cl.m_local || !g_cl.m_local->alive( ) ) {
+ 		m_manual_player = nullptr;
+ 		m_fake_last_valid = false;
+@@ -769,8 +770,142 @@
+         m_gk_twist.valid = false;
+ }
+ 
++// OneTap's supplied legacy branch, adapted to this client's input and packet state.
++void HVH::OneTapAntiAim( ) {
++	Player* local = g_cl.m_local;
++	CUserCmd* cmd = g_cl.m_cmd;
++	if ( !g_menu.main.antiaim.enable.get( ) || !local || !local->alive( ) || !cmd ||
++		!g_cl.m_packet || !g_cl.m_final_packet || !g_csgo.m_globals || !g_csgo.m_gamerules || !g_cl.m_weapon ) return;
++	if ( local->m_MoveType( ) == MOVETYPE_LADDER || m_ot_start_move_type == MOVETYPE_LADDER || local->m_MoveType( ) == MOVETYPE_NOCLIP ||
++		g_csgo.m_gamerules->m_bFreezePeriod( ) || ( g_cl.m_flags & FL_FROZEN ) || g_cl.m_round_end ||
++		( cmd->m_buttons & IN_USE ) ) return;
++	const bool attack = ( cmd->m_buttons & IN_ATTACK ) != 0;
++	const bool attack2 = ( cmd->m_buttons & IN_ATTACK2 ) != 0;
++	if ( g_cl.m_weapon && g_cl.m_weapon_fire && ( attack || ( attack2 &&
++		( g_cl.m_weapon_type == WEAPONTYPE_KNIFE || g_cl.m_weapon_id == REVOLVER ) ) ) ) return;
++	if ( g_cl.m_weapon_type == WEAPONTYPE_GRENADE || g_cl.m_weapon_type == WEAPONTYPE_C4 ) return;
++	const float interval = g_csgo.m_globals->m_interval;
++	const float spawn = local->m_flSpawnTime( );
++	const vec3_t velocity = local->m_vecVelocity( );
++	if ( !feature_helpers::is_finite( interval ) || interval <= 0.f || interval > .1f ||
++		!feature_helpers::is_finite( spawn ) || !feature_helpers::is_finite( velocity.x ) ||
++		!feature_helpers::is_finite( velocity.y ) || !feature_helpers::is_finite( velocity.z ) ||
++		!feature_helpers::is_finite( cmd->m_view_angles.y ) || !feature_helpers::is_finite( g_cl.m_view_angles.y ) ||
++		!feature_helpers::is_finite( local->m_flLowerBodyYawTarget( ) ) || !g_csgo.m_engine_trace ) return;
++	if ( m_ot_player != local || m_ot_spawn != spawn ) {
++		m_ot_player = local; m_ot_spawn = spawn; m_ot_breaker = {}; m_ot_distortion = {};
++		m_ot_lby = {}; m_ot_walk = {}; m_ot_sent = false; m_ot_breaker_ready = false;
++		m_ot_ground = m_ot_ground_prev = ( g_cl.m_flags & FL_ONGROUND ) != 0;
++		m_ot_feet = feature_helpers::is_finite( g_cl.m_abs_yaw ) ? g_cl.m_abs_yaw : 0.f; m_ot_min = -58.f; m_ot_max = 58.f;
++	}
++	// The source alternates commands when no other fake-lag mode is active.
++	const int fakewalk = g_menu.main.movement.fakewalk.get( );
++	const bool walking_key = fakewalk > 0 && fakewalk <= 0xfe && g_input.GetKeyState( fakewalk );
++	if ( *g_cl.m_final_packet && !g_menu.main.antiaim.lag_enable.get( ) && !walking_key &&
++		!g_cl.m_old_shot && g_cl.m_lag < g_cl.m_max_lag ) *g_cl.m_packet = !g_cl.m_old_packet;
++
++	auto& settings = g_menu.main.onetap;
++	cmd->m_view_angles.x = onetap_math::pitch_of( settings.pitch.get( ), cmd->m_view_angles.x, false );
++	float yaw = onetap_math::wrap_yaw( g_cl.m_view_angles.y - 180.f );
++	if ( settings.at_targets.get( ) ) {
++		Player* closest = nullptr; float best = std::numeric_limits< float >::max( );
++		for ( int i = 1; i <= std::min( g_csgo.m_globals->m_max_clients, 64 ); ++i ) {
++			Player* target = g_csgo.m_entlist->GetClientEntity< Player* >( i );
++			if ( !g_aimbot.IsValidTarget( target ) || target->dormant( ) ) continue;
++			const float fov = math::GetFOV( g_cl.m_view_angles, g_cl.m_shoot_pos, target->WorldSpaceCenter( ) );
++			if ( fov < best ) { best = fov; closest = target; }
++		}
++		if ( closest ) { ang_t angle; math::VectorAngles( closest->m_vecOrigin( ) - local->m_vecOrigin( ), angle ); yaw = onetap_math::wrap_yaw( angle.y - 180.f ); }
++	}
++	const bool manual = g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none;
++	if ( manual ) yaw = onetap_math::wrap_yaw( g_cl.m_view_angles.y + movement_options::direction_offset( m_manual.active ) );
++	m_ot_distortion.tick( interval );
++	if ( !m_ot_sent ) yaw = onetap_math::random_yaw( g_csgo.RandomInt( 0, 32767 ) );
++	else {
++		const float speed = velocity.length_2d( );
++		const bool moving = speed > .1f || std::fabs( cmd->m_forward_move ) > .1f || std::fabs( cmd->m_side_move ) > .1f;
++		const float now = static_cast< float >( local->m_nTickBase( ) ) * interval;
++		onetap_math::BreakerIn in{};
++		in.enable = settings.breaker.get( ); in.target_break = settings.target_break.get( );
++		in.delta = static_cast< int >( settings.delta.get( ) );
++		const int key = settings.inverter.get( ); in.inverter = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
++		in.ground_delayed = m_ot_ground; in.ground_prev = m_ot_ground_prev; in.moving = moving;
++		in.manual = manual; in.manual_right = m_manual.active == movement_options::right; in.sent_last = m_ot_sent;
++		in.due_a = onetap_math::lby_due( true, m_ot_sent, now, m_ot_lby.next );
++		in.due_b = onetap_math::lby_due( true, m_ot_sent, now + interval, m_ot_lby.next );
++		in.lby = local->m_flLowerBodyYawTarget( ); in.cmd_yaw = yaw; in.view_yaw = g_cl.m_view_angles.y;
++		in.feet = m_ot_feet; in.vx = velocity.x; in.vy = velocity.y; in.vz = velocity.z;
++		in.min_delta = m_ot_min; in.max_delta = m_ot_max; in.walk_to_run = m_ot_walk.value; in.ticks = 1; in.dt = interval;
++		if ( in.enable && !m_ot_breaker_ready ) {
++			onetap_math::set_break( m_ot_breaker, in.cmd_yaw, in.delta, in.target_break, in.manual, in.manual_right );
++			m_ot_breaker_ready = true;
++		}
++		else if ( !in.enable ) m_ot_breaker_ready = false;
++		const auto probe = [ local ]( float break_yaw, int delta ) {
++			const vec3_t eye = local->GetShootPosition( ); CTraceFilterSimple filter( local );
++			const float back = math::deg_to_rad( break_yaw + 180.f );
++			const vec3_t dir{ std::cos( back ), std::sin( back ), 0.f };
++			auto room = [ & ]( float angle, float distance ) {
++				const float r = math::deg_to_rad( break_yaw + angle );
++				const vec3_t start = eye + vec3_t{ std::cos( r ) * distance, std::sin( r ) * distance, 0.f };
++				CGameTrace trace{}; g_csgo.m_engine_trace->TraceRay( Ray( start, start + dir * 256.f ), 0x46004003, &filter, &trace );
++				return trace.m_fraction * 256.f;
++			};
++			return std::make_pair( room( static_cast< float >( delta ), 20.f ) + room( static_cast< float >( delta ), 70.f ),
++				room( static_cast< float >( -delta ), 20.f ) + room( static_cast< float >( -delta ), 70.f ) );
++		};
++		const auto safe = [ ] { return true; }; // The source's optional pseudo-weapon check is not available here.
++		const auto result = onetap_math::breaker_step( m_ot_breaker, in, probe, safe );
++		if ( result.set_yaw ) yaw = result.yaw;
++		if ( !manual && !( in.enable && ( in.due_a || in.due_b ) ) && settings.distortion.get( ) && !moving && m_ot_ground ) {
++			onetap_math::DistortionIn d{}; d.curtime = g_csgo.m_globals->m_curtime; d.base_yaw = yaw; d.feet = m_ot_feet;
++			d.speed = static_cast< int >( settings.speed.get( ) ); d.factor = static_cast< int >( settings.factor.get( ) );
++			d.shift = settings.shift.get( ); d.await = static_cast< int >( settings.await.get( ) );
++			d.shift_factor = static_cast< int >( settings.shift_factor.get( ) ); d.force_turn = settings.force_turn.get( ); d.counter = m_ot_breaker.counter;
++			yaw = onetap_math::distortion_yaw( m_ot_distortion, d );
++		}
++	}
++	if ( feature_helpers::is_finite( yaw ) ) cmd->m_view_angles.y = onetap_math::wrap_yaw( yaw );
++}
++
++void HVH::OneTapFinish( ) {
++	if ( !g_menu.main.onetap.enable.get( ) || !g_menu.main.antiaim.enable.get( ) || !g_cl.m_local || !g_cl.m_local->alive( ) ) {
++		m_ot_player = nullptr;
++		return;
++	}
++	if ( !m_ot_player || m_ot_player != g_cl.m_local || !g_cl.m_cmd || !g_cl.m_packet || !g_csgo.m_globals ) return;
++	Player* local = m_ot_player; const float interval = g_csgo.m_globals->m_interval;
++	const vec3_t velocity = local->m_vecVelocity( );
++	if ( !feature_helpers::is_finite( interval ) || interval <= 0.f || interval > .1f ||
++		!feature_helpers::is_finite( velocity.x ) || !feature_helpers::is_finite( velocity.y ) || !feature_helpers::is_finite( velocity.z ) ||
++		!feature_helpers::is_finite( m_ot_feet ) || !feature_helpers::is_finite( g_cl.m_cmd->m_view_angles.y ) ||
++		!feature_helpers::is_finite( local->m_flLowerBodyYawTarget( ) ) ) {
++		m_ot_player = nullptr;
++		return;
++	}
++	m_ot_ground_prev = ( local->m_fFlags( ) & FL_ONGROUND ) != 0;
++	if ( m_ot_sent ) {
++		const float speed = velocity.length_2d( );
++		if ( CCSGOPlayerAnimState* anim = local->m_PlayerAnimState( ) ) {
++			const float maxspeed = g_cl.m_weapon_info ? g_cl.m_weapon_info->m_max_player_speed : 260.f;
++			const auto limits = onetap_math::yaw_limits( anim->m_aim_yaw_min, anim->m_aim_yaw_max, maxspeed, speed, m_ot_walk.value, local->m_flDuckAmount( ) );
++			if ( feature_helpers::is_finite( limits.min ) && feature_helpers::is_finite( limits.max ) && limits.min < 0.f && limits.max > 0.f ) { m_ot_min = limits.min; m_ot_max = limits.max; }
++			m_ot_feet = onetap_math::feet_next( m_ot_feet, g_cl.m_cmd->m_view_angles.y, local->m_flLowerBodyYawTarget( ), interval, m_ot_walk.value, speed, velocity.z, m_ot_min, m_ot_max );
++		}
++		m_ot_ground = m_ot_ground_prev;
++		onetap_math::local_lby_step( m_ot_lby, m_ot_ground, speed, velocity.z, false, static_cast< float >( local->m_nTickBase( ) ) * interval, g_cl.m_cmd->m_view_angles.y, m_ot_feet );
++		m_ot_walk.step( interval, speed );
++	}
++	m_ot_sent = *g_cl.m_packet;
++}
++
+ void HVH::AntiAim( ) {
+     m_gk_can_record = false;
++	if ( g_menu.main.onetap.enable.get( ) ) {
++		OneTapAntiAim( );
++		return;
++	}
++	m_ot_player = nullptr;
+ 	bool attack, attack2;
+ 
+ 	if( !g_menu.main.antiaim.enable.get( ) )
+diff --git a/hvh.h b/hvh.h
+--- a/hvh.h
++++ b/hvh.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "twist_math.h"
+ #include "movement_options.h"
++#include "onetap_antiaim.h"
+ 
+ class AdaptiveAngle {
+ public:
+@@ -63,6 +64,15 @@
+ 	float m_fake_last_yaw{};
+ 	bool m_fake_last_valid{};
+ 	movement_options::fake_last_schedule m_fake_last_schedule{};
++	onetap_math::BreakerState m_ot_breaker{};
++	onetap_math::Distortion m_ot_distortion{};
++	onetap_math::LocalLby m_ot_lby{};
++	onetap_math::WalkToRun m_ot_walk{};
++	Player* m_ot_player{};
++	int m_ot_start_move_type{ -1 };
++	float m_ot_spawn{}, m_ot_feet{}, m_ot_min{ -58.f }, m_ot_max{ 58.f };
++	bool m_ot_sent{}, m_ot_ground{}, m_ot_ground_prev{}, m_ot_breaker_ready{};
++
+ 
+ public:
+ 	void IdealPitch( );
+@@ -78,6 +88,8 @@
+ 	void DoRealAntiAim( );
+ 	void DoFakeAntiAim( );
+ 	void AntiAim( );
++	void OneTapAntiAim( );
++	void OneTapFinish( );
+ 	void UpdateTwist( );
+ 	void SendPacket( );
+ };
+diff --git a/menu.h b/menu.h
+--- a/menu.h
++++ b/menu.h
+@@ -2273,12 +2273,38 @@
+ 	}
+ };
+ 
++class OneTapTab : public Tab {
++public:
++	Checkbox enable, at_targets, breaker, target_break, distortion, shift, force_turn;
++	Dropdown pitch;
++	Slider delta, speed, factor, await, shift_factor;
++	Keybind inverter;
++	void init( ) {
++		SetTitle( XOR( "onetap aa" ) );
++		enable.setup( XOR( "enable onetap legacy" ), XOR( "ot_enable" ) ); RegisterElement( &enable );
++		pitch.setup( XOR( "pitch" ), XOR( "ot_pitch" ), { XOR( "off" ), XOR( "down" ), XOR( "emotion" ), XOR( "zero" ), XOR( "up" ), XOR( "fake up" ), XOR( "fake down" ) } ); RegisterElement( &pitch );
++		at_targets.setup( XOR( "at targets" ), XOR( "ot_targets" ) ); RegisterElement( &at_targets );
++		breaker.setup( XOR( "lby breaker" ), XOR( "ot_breaker" ) ); RegisterElement( &breaker );
++		delta.setup( XOR( "breaker delta" ), XOR( "ot_delta" ), 35.f, 179.f, true, 0, 110.f, 1.f, XOR( L" deg" ) ); RegisterElement( &delta );
++		target_break.setup( XOR( "target break" ), XOR( "ot_target_break" ) ); RegisterElement( &target_break );
++		inverter.setup( XOR( "breaker inverter" ), XOR( "ot_inverter" ) ); RegisterElement( &inverter );
++		distortion.setup( XOR( "distortion" ), XOR( "ot_distortion" ) ); RegisterElement( &distortion, 1 );
++		speed.setup( XOR( "distortion speed" ), XOR( "ot_speed" ), 1.f, 100.f, true, 0, 25.f, 1.f, XOR( L"%" ) ); RegisterElement( &speed, 1 );
++		factor.setup( XOR( "distortion factor" ), XOR( "ot_factor" ), 1.f, 100.f, true, 0, 25.f, 1.f, XOR( L"%" ) ); RegisterElement( &factor, 1 );
++		shift.setup( XOR( "shift" ), XOR( "ot_shift" ) ); RegisterElement( &shift, 1 );
++		await.setup( XOR( "shift await" ), XOR( "ot_await" ), 1.f, 5.f, true, 0, 1.f, 1.f ); RegisterElement( &await, 1 );
++		shift_factor.setup( XOR( "shift factor" ), XOR( "ot_shift_factor" ), 1.f, 100.f, true, 0, 50.f, 1.f, XOR( L"%" ) ); RegisterElement( &shift_factor, 1 );
++		force_turn.setup( XOR( "force turn" ), XOR( "ot_force_turn" ) ); RegisterElement( &force_turn, 1 );
++	}
++};
++
+ class MainForm : public Form {
+ public:
+ 	// aimbot.
+ 	AimbotTab    aimbot;
+ 	AntiAimTab   antiaim;
+ 	TwistTab     twist;
++	OneTapTab    onetap;
+ 	ResolverExtrasTab resolver_extra;
+ 
+ 	// visuals.
+@@ -2307,6 +2333,8 @@
+ 
+ 		RegisterTab( &twist );
+ 		twist.init( );
++		RegisterTab( &onetap );
++		onetap.init( );
+ 		RegisterTab( &resolver_extra );
+ 		resolver_extra.init( );
+ 
+diff --git a/client.cpp b/client.cpp
+--- a/client.cpp
++++ b/client.cpp
+@@ -262,6 +262,7 @@
+ 	g_hvh.ApplyFakeLastMove( );
+     g_hvh.RecordGKLastMove( );
+ 	g_hvh.UpdateTwist( );
++	g_hvh.OneTapFinish( );
+ }
+ 
+ void Client::EndMove( CUserCmd* cmd ) {

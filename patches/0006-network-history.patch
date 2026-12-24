@@ -1,0 +1,267 @@
+diff --git a/chams.cpp b/chams.cpp
+index 3b3480a..fb95638 100644
+--- a/chams.cpp
++++ b/chams.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "network_history.h"
+ 
+ Chams g_chams{ };;
+ 
+@@ -105,132 +106,45 @@ bool Chams::OverridePlayer( int index ) {
+ 	return false;
+ }
+ 
+-bool Chams::GenerateLerpedMatrix( int index, BoneArray* out ) {
+-	LagRecord* current_record;
+-	AimPlayer* data;
+-
+-	Player* ent = g_csgo.m_entlist->GetClientEntity< Player* >( index );
+-	if( !ent )
+-		return false;
+-
+-	if( !g_aimbot.IsValidTarget( ent ) )
++bool Chams::GenerateHistoryMatrix( int index, BoneArray* out ) {
++	if( !out || index < 1 || index > 64 || !g_cl.m_local || !g_csgo.m_net || !g_csgo.sv_maxunlag )
+ 		return false;
+-
+-	data = &g_aimbot.m_players[ index - 1 ];
+-	if( !data || data->m_records.empty( ) )
++	Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( index );
++	if( !player || !g_aimbot.IsValidTarget( player ) )
+ 		return false;
+ 
+-	if( data->m_records.size( ) < 2 )
++	AimPlayer& data = g_aimbot.m_players[ index - 1 ];
++	if( data.m_player != player )
+ 		return false;
+-
+-	auto* channel_info = g_csgo.m_engine->GetNetChannelInfo( );
+-	if( !channel_info )
++	LagRecord* record = network_history::oldest_contiguous( data.m_records, [ player ]( LagRecord& item ) {
++		return item.m_setup && !item.immune( ) && item.valid( ) &&
++			item.m_origin.dist_to( player->GetAbsOrigin( ) ) >= 1.f;
++	} );
++	if( !record )
+ 		return false;
+ 
+-	static float max_unlag = 0.2f;
+-	static auto sv_maxunlag = g_csgo.m_cvar->FindVar( HASH( "sv_maxunlag" ) );
+-	if( sv_maxunlag ) {
+-		max_unlag = sv_maxunlag->GetFloat( );
+-	}
+-
+-	for( auto it = data->m_records.rbegin( ); it != data->m_records.rend( ); it++ ) {
+-		current_record = it->get( );
+-
+-		bool end = it + 1 == data->m_records.rend( );
+-
+-		if( current_record->m_broke_lc )
+-			return false;
+-
+-		if( current_record && current_record->valid( ) && ( !end && ( ( it + 1 )->get( ) ) && !( it +  1 )->get( )->valid( ) ) ) {
+-			if( current_record->m_origin.dist_to( ent->GetAbsOrigin( ) ) < 1.f ) {
+-				return false;
+-			}
+-
+-			if( !( it +  1 )->get( )->m_setup )
+-				return false;
+-
+-			vec3_t next = end ? ent->GetAbsOrigin( ) : ( it + 1 )->get( )->m_origin;
+-			float  time_next = end ? ent->m_flSimulationTime( ) : ( it + 1 )->get( )->m_sim_time;
+-
+-			float total_latency = channel_info->GetAvgLatency( 0 ) + channel_info->GetAvgLatency( 1 );
+-			total_latency = std::clamp( total_latency, 0.f, max_unlag );
+-
+-			float correct = total_latency + g_cl.m_lerp;
+-			float time_delta = time_next - current_record->m_sim_time;
+-			float add = end ? 1.f : time_delta;
+-			float deadtime = current_record->m_sim_time + correct + add;
+-
+-			float curtime = g_csgo.m_globals->m_curtime;
+-			float delta = deadtime - curtime;
+-
+-			float mul = 1.f / add;
+-			vec3_t lerp = math::Interpolate( next, current_record->m_origin, std::clamp( delta * mul, 0.f, 1.f ) );
+-
+-			matrix3x4_t ret[ 128 ];
+-
+-			std::memcpy( ret,
+-				current_record->m_bones,
+-				sizeof( ret ) );
+-
+-			for( size_t i{ }; i < 128; ++i ) {
+-				vec3_t matrix_delta = current_record->m_bones[ i ].GetOrigin( ) - current_record->m_origin;
+-				ret[ i ].SetOrigin( matrix_delta + lerp );
+-			}
+-
+-			std::memcpy( out,
+-				ret,
+-				sizeof( ret ) );
+-
+-			return true;
+-		}
+-	}
+-
+-	return false;
++	std::memcpy( out, record->m_bones, sizeof( BoneArray ) * 128 );
++	return true;
+ }
+ 
+ void Chams::RenderHistoryChams( int index ) {
+-	AimPlayer* data;
+-	LagRecord* record;
+-
+ 	Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( index );
+-	if( !player )
++	if( !player || !g_cl.m_local || !player->enemy( g_cl.m_local ) )
+ 		return;
+ 
+-	if( !g_aimbot.IsValidTarget( player ) )
++	BoneArray bones[ 128 ];
++	if( !GenerateHistoryMatrix( index, bones ) )
+ 		return;
+ 
+-	bool enemy = g_cl.m_local && player->enemy( g_cl.m_local );
+-	if( enemy ) {
+-		data = &g_aimbot.m_players[ index - 1 ];
+-		if( !data || data->m_records.empty( ) )
+-			return;
+-
+-		record = g_resolver.FindLastRecord( data );
+-		if( !record )
+-			return;
+-
+-		// override blend.
+-		SetAlpha( g_menu.main.players.chams_enemy_history_blend.get( ) / 100.f );
+-
+-		// set material and color.
+-		SetupMaterial( debugdrawflat, g_menu.main.players.chams_enemy_history_col.get( ), true );
+-
+-		// was the matrix properly setup?
+-		BoneArray arr[ 128 ];
+-		if( Chams::GenerateLerpedMatrix( index, arr ) ) {
+-			// backup the bone cache before we fuck with it.
+-			auto backup_bones = player->m_BoneCache( ).m_pCachedBones;
+-
+-			// replace their bone cache with our custom one.
+-			player->m_BoneCache( ).m_pCachedBones = arr;
+-
+-			// manually draw the model.
+-			player->DrawModel( );
+-
+-			// reset their bone cache to the previous one.
+-			player->m_BoneCache( ).m_pCachedBones = backup_bones;
+-		}
+-	}
++	SetAlpha( g_menu.main.players.chams_enemy_history_blend.get( ) / 100.f );
++	SetupMaterial( debugdrawflat, g_menu.main.players.chams_enemy_history_col.get( ), true );
++	auto backup_bones = player->m_BoneCache( ).m_pCachedBones;
++	player->m_BoneCache( ).m_pCachedBones = bones;
++	player->DrawModel( );
++	player->m_BoneCache( ).m_pCachedBones = backup_bones;
++	g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++	SetColor( colors::white );
++	SetAlpha( 1.f );
+ }
+ 
+ bool Chams::DrawModel( uintptr_t ctx, const DrawModelState_t& state, const ModelRenderInfo_t& info, matrix3x4_t* bone ) {
+@@ -370,7 +284,9 @@ bool Chams::SortPlayers( ) {
+ 
+ 		// this player was not skipped to draw later.
+ 		// so do not add it to our render list.
+-		if( !OverridePlayer( i ) )
++		const bool history = g_cl.m_local && !player->m_bIsLocalPlayer( ) &&
++			player->enemy( g_cl.m_local ) && g_menu.main.players.chams_enemy_history.get( );
++		if( !OverridePlayer( i ) && !history )
+ 			continue;
+ 
+ 		m_players.push_back( player );
+diff --git a/chams.h b/chams.h
+index d4b7dc5..d8328a5 100644
+--- a/chams.h
++++ b/chams.h
+@@ -21,7 +21,7 @@ public:
+ 	void init( );
+ 
+ 	bool OverridePlayer( int index );
+-	bool GenerateLerpedMatrix( int index, BoneArray* out );
++	bool GenerateHistoryMatrix( int index, BoneArray* out );
+ 	void RenderHistoryChams( int index );
+ 	bool DrawModel( uintptr_t ctx, const DrawModelState_t& state, const ModelRenderInfo_t& info, matrix3x4_t* bone );
+ 	void SceneEnd( );
+diff --git a/clientstate.cpp b/clientstate.cpp
+index 2cc5aa6..8bced7c 100644
+--- a/clientstate.cpp
++++ b/clientstate.cpp
+@@ -1,7 +1,7 @@
+ #include "includes.h"
+ 
+ bool Hooks::TempEntities( void *msg ) {
+-	if( !g_cl.m_processing ) {
++	if( !g_cl.m_processing || g_aimbot.m_fake_latency ) {
+ 		return g_hooks.m_client_state.GetOldMethod< TempEntities_t >( CClientState::TEMPENTITIES )( this, msg );
+ 	}
+ 
+diff --git a/netchannel.cpp b/netchannel.cpp
+index 772769b..d2e18d7 100644
+--- a/netchannel.cpp
++++ b/netchannel.cpp
+@@ -1,31 +1,40 @@
+ #include "includes.h"
+ 
+-#define NET_FRAMES_BACKUP 64 // must be power of 2. 
+-#define NET_FRAMES_MASK ( NET_FRAMES_BACKUP - 1 )
++#include "network_history.h"
+ 
+ int Hooks::SendDatagram( void* data ) {
+-	int backup2 = g_csgo.m_net->m_in_seq;
+-
+-	if( g_aimbot.m_fake_latency ) {
+-		int ping = g_menu.main.misc.fake_latency_amt.get( );
+-
+-		// the target latency.
+-		float correct = std::max( 0.f, ( ping / 1000.f ) - g_cl.m_latency - g_cl.m_lerp );
+-
+-		g_csgo.m_net->m_in_seq += 2 * NET_FRAMES_MASK - static_cast< uint32_t >( NET_FRAMES_MASK * correct );
++	INetChannel* channel = reinterpret_cast< INetChannel* >( this );
++	const int sequence = channel->m_in_seq;
++	const int reliable = channel->m_in_rel_state;
++
++	// Alter ordinary game datagrams only and keep acknowledgements within
++	// the current uninterrupted reliable-state history.
++	if( !data && channel == g_csgo.m_net && g_aimbot.m_fake_latency &&
++		g_csgo.m_globals && g_csgo.m_engine->IsInGame( ) &&
++		feature_helpers::is_finite( g_cl.m_latency ) && feature_helpers::is_finite( g_cl.m_lerp ) ) {
++		const float delay = std::max( 0.f, g_menu.main.misc.fake_latency_amt.get( ) / 1000.f - g_cl.m_latency - g_cl.m_lerp );
++		const Sequence* old = network_history::sequence_for_delay( g_cl.m_sequences,
++			g_csgo.m_globals->m_realtime, delay, reliable, sequence );
++		if( old ) {
++			channel->m_in_seq = old->m_seq;
++			const int ret = g_hooks.m_net_channel.GetOldMethod< SendDatagram_t >( INetChannel::SENDDATAGRAM )( this, data );
++			channel->m_in_seq = sequence;
++			return ret;
++		}
+ 	}
+ 
+-	int ret = g_hooks.m_net_channel.GetOldMethod< SendDatagram_t >( INetChannel::SENDDATAGRAM )( this, data );
+-
+-	g_csgo.m_net->m_in_seq       = backup2;
+-
+-	return ret;
++	return g_hooks.m_net_channel.GetOldMethod< SendDatagram_t >( INetChannel::SENDDATAGRAM )( this, data );
+ }
+ 
+ void Hooks::ProcessPacket( void* packet, bool header ) {
+ 	g_hooks.m_net_channel.GetOldMethod< ProcessPacket_t >( INetChannel::PROCESSPACKET )( this, packet, header );
+ 
+-	g_cl.UpdateIncomingSequences( );
++	if( reinterpret_cast< INetChannel* >( this ) == g_csgo.m_net )
++		g_cl.UpdateIncomingSequences( );
++
++	// Preserve normal engine event timing while fake latency is active.
++	if( g_aimbot.m_fake_latency )
++		return;
+ 
+ 	// get this from CL_FireEvents string "Failed to execute event for classId" in engine.dll
+ 	for( CEventInfo* it{ g_csgo.m_cl->m_events }; it != nullptr; it = it->m_next ) {

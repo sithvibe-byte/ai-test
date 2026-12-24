@@ -1,0 +1,413 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 1bd881a..8a25720 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -1,3 +1,4 @@
++#include "hitscan_math.h"
+ #include "includes.h"
+ #include "hitchance_math.h"
+ 
+@@ -302,6 +303,9 @@ void AimPlayer::SetupHitboxes( LagRecord *record, bool history ) {
+ 		return;
+ 	}
+ 
++    // Automatic head preference must respect the selected hitboxes for this record.
++    const bool allow_head = history ? g_menu.main.aimbot.hitbox_history.get( 0 ) : g_menu.main.aimbot.hitbox.get( 0 );
++
+ 	// standing.
+ 	if( record->m_velocity.length_2d( ) == 0.f ) {
+ 		size_t iter = 0;
+@@ -318,7 +322,7 @@ void AimPlayer::SetupHitboxes( LagRecord *record, bool history ) {
+ 		}
+ 
+ 		// prefer head.
+-		if( iter > 0 )
++		if( iter > 0 && allow_head )
+ 			m_hitboxes.push_back( { HITBOX_HEAD, HitscanMode::PREFER } );
+ 	}
+ 	// in air.
+@@ -337,11 +341,11 @@ void AimPlayer::SetupHitboxes( LagRecord *record, bool history ) {
+ 		}
+ 
+ 		// prefer head.
+-		if( iter > 0 )
++		if( iter > 0 && allow_head )
+ 			m_hitboxes.push_back( { HITBOX_HEAD, HitscanMode::PREFER } );
+ 	}
+ 	// walk.
+-	else
++	else if ( allow_head )
+ 		m_hitboxes.push_back( { HITBOX_HEAD, HitscanMode::PREFER } );
+ 
+ 	// prefer, always.
+@@ -398,8 +402,12 @@ void AimPlayer::SetupHitboxes( LagRecord *record, bool history ) {
+ 
+ 	// only baim conditions have been met.
+ 	// do not insert more hitboxes.
+-	if ( only )
++	if ( only ) {
++        // Earlier preference logic may have added the head. Body-only excludes it.
++        m_hitboxes.clear( );
++        m_hitboxes.push_back( { HITBOX_BODY, HitscanMode::PREFER } );
+ 		return;
++    }
+ 
+ 	std::vector< size_t > hitbox{ history ? g_menu.main.aimbot.hitbox_history.GetActiveIndices( ) : g_menu.main.aimbot.hitbox.GetActiveIndices( ) };
+ 	if ( hitbox.empty( ) )
+@@ -861,8 +869,10 @@ bool AimPlayer::SetupHitboxPoints( LagRecord *record, BoneArray *bones, int inde
+ 		}
+ 
+ 		else if ( index == HITBOX_PELVIS || index == HITBOX_UPPER_CHEST ) {
+-			// back.
+-			points.push_back( { center.x, bbox->m_maxs.y - r, center.z } );
++            points.push_back( center );
++            const bool body = index == HITBOX_PELVIS;
++            if ( g_menu.main.aimbot.multipoint.get( body ? 2 : 1 ) )
++                points.push_back( { center.x, bbox->m_maxs.y - ( body ? br : r ), center.z } );
+ 		}
+ 
+ 		// other stomach/chest hitboxes have 2 points.
+@@ -914,7 +924,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 	std::vector< vec3_t > points;
+ 
+ 	// get player hp.
+-	int hp = std::min( 100, m_player->m_iHealth( ) );
++	int hp = std::max( 1, m_player->m_iHealth( ) );
+ 
+ 	if ( g_cl.m_weapon_id == ZEUS ) {
+ 		dmg = pendmg = hp;
+@@ -922,14 +932,11 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 	}
+ 
+ 	else {
+-		dmg = g_menu.main.aimbot.minimal_damage.get( );
+-		if ( g_menu.main.aimbot.minimal_damage_hp.get( ) )
+-			dmg = std::ceil( ( dmg / 100.f ) * hp );
+-
+-		pendmg = g_menu.main.aimbot.penetrate_minimal_damage.get( );
+-		if ( g_menu.main.aimbot.penetrate_minimal_damage_hp.get( ) )
+-			pendmg = std::ceil( ( pendmg / 100.f ) * hp );
+-
++        const bool allow_lethal = g_menu.main.aimbot.lethal_min_damage.get( );
++        dmg = hitscan_math::minimum_damage( g_menu.main.aimbot.minimal_damage.get( ),
++            g_menu.main.aimbot.minimal_damage_hp.get( ), hp, allow_lethal );
++        pendmg = hitscan_math::minimum_damage( g_menu.main.aimbot.penetrate_minimal_damage.get( ),
++            g_menu.main.aimbot.penetrate_minimal_damage_hp.get( ), hp, allow_lethal );
+ 		pen = g_menu.main.aimbot.penetrate.get( );
+ 	}
+ 
+@@ -971,7 +978,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 					continue;
+ 
+ 				// prefered hitbox, just stop now.
+-				if ( it.m_mode == HitscanMode::PREFER && out.m_damage >= hp * 0.5f )
++				if ( it.m_mode == HitscanMode::PREFER && hitscan_math::prefer_immediately( out.m_damage, hp ) )
+ 					done = true;
+ 
+ 				// this hitbox requires lethality to get selected, if that is the case.
+@@ -984,7 +991,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 					done = true;
+ 
+ 				// this hitbox has normal selection, it needs to have more damage.
+-				else if ( it.m_mode == HitscanMode::NORMAL ) {
++				else if ( it.m_mode == HitscanMode::NORMAL || it.m_mode == HitscanMode::PREFER ) {
+ 					// we did more damage.
+ 					if ( out.m_damage > scan.m_damage ) {
+ 						// save new best data.
+diff --git a/callbacks.cpp b/callbacks.cpp
+index fca6263..12f2d8a 100644
+--- a/callbacks.cpp
++++ b/callbacks.cpp
+@@ -1,4 +1,145 @@
+ #include "includes.h"
++#include "skin_catalog.h"
++
++namespace {
++int selected_skin_weapon( ) {
++    const auto group = g_menu.main.skin_browser.category.get( );
++    auto index = g_menu.main.skin_browser.weapon.get( );
++    for ( const auto& weapon : skin_catalog::weapons ) {
++        if ( static_cast< size_t >( weapon.group ) == group && index-- == 0 )
++            return weapon.id;
++    }
++    return 0;
++}
++Edit* skin_control( int weapon ) {
++    switch ( weapon ) {
++    case 1: return &g_menu.main.skins.id_deagle;
++    case 2: return &g_menu.main.skins.id_elite;
++    case 3: return &g_menu.main.skins.id_fiveseven;
++    case 4: return &g_menu.main.skins.id_glock;
++    case 30: return &g_menu.main.skins.id_tec9;
++    case 32: return &g_menu.main.skins.id_p2000;
++    case 36: return &g_menu.main.skins.id_p250;
++    case 61: return &g_menu.main.skins.id_usps;
++    case 63: return &g_menu.main.skins.id_cz75a;
++    case 64: return &g_menu.main.skins.id_revolver;
++    case 7: return &g_menu.main.skins.id_ak47;
++    case 8: return &g_menu.main.skins.id_aug;
++    case 9: return &g_menu.main.skins.id_awp;
++    case 10: return &g_menu.main.skins.id_famas;
++    case 11: return &g_menu.main.skins.id_g3sg1;
++    case 13: return &g_menu.main.skins.id_galil;
++    case 16: return &g_menu.main.skins.id_m4a4;
++    case 38: return &g_menu.main.skins.id_scar20;
++    case 39: return &g_menu.main.skins.id_sg553;
++    case 40: return &g_menu.main.skins.id_ssg08;
++    case 60: return &g_menu.main.skins.id_m4a1s;
++    case 17: return &g_menu.main.skins.id_mac10;
++    case 19: return &g_menu.main.skins.id_p90;
++    case 24: return &g_menu.main.skins.id_ump45;
++    case 26: return &g_menu.main.skins.id_bizon;
++    case 33: return &g_menu.main.skins.id_mp7;
++    case 34: return &g_menu.main.skins.id_mp9;
++    case 14: return &g_menu.main.skins.id_m249;
++    case 25: return &g_menu.main.skins.id_xm1014;
++    case 27: return &g_menu.main.skins.id_mag7;
++    case 28: return &g_menu.main.skins.id_negev;
++    case 29: return &g_menu.main.skins.id_sawedoff;
++    case 35: return &g_menu.main.skins.id_nova;
++    case 500: return &g_menu.main.skins.id_bayonet;
++    case 505: return &g_menu.main.skins.id_flip;
++    case 506: return &g_menu.main.skins.id_gut;
++    case 507: return &g_menu.main.skins.id_karambit;
++    case 508: return &g_menu.main.skins.id_m9;
++    case 509: return &g_menu.main.skins.id_huntsman;
++    case 512: return &g_menu.main.skins.id_falchion;
++    case 514: return &g_menu.main.skins.id_bowie;
++    case 515: return &g_menu.main.skins.id_butterfly;
++    case 516: return &g_menu.main.skins.id_daggers;
++    default: return nullptr;
++    }
++}
++int selected_skin_id( int weapon ) {
++    if ( weapon >= 5000 ) {
++        const int id = g_menu.main.skins.glove_id.get( );
++        return id < 0 ? -1 : id + 10000;
++    }
++    auto* control = skin_control( weapon );
++    return control ? control->get( ) : -1;
++}
++}
++
++void callbacks::SkinCategoryChanged( ) {
++    auto& browser = g_menu.main.skin_browser;
++    std::vector< std::string > choices;
++    for ( const auto& weapon : skin_catalog::weapons )
++        if ( static_cast< size_t >( weapon.group ) == browser.category.get( ) )
++            choices.emplace_back( weapon.name );
++    browser.weapon.replace_items( choices );
++    SkinWeaponChanged( );
++}
++void callbacks::SkinWeaponChanged( ) {
++    auto& browser = g_menu.main.skin_browser;
++    const int weapon = selected_skin_weapon( );
++    const auto count = skin_catalog::count( weapon );
++    std::vector< std::string > pages;
++    for ( size_t i = 0; i < ( count + skin_catalog::page_size - 1 ) / skin_catalog::page_size; ++i )
++        pages.emplace_back( "page " + std::to_string( i + 1 ) );
++    if ( pages.empty( ) ) pages.emplace_back( "page 1" );
++    size_t active = 0;
++    const int current = selected_skin_id( weapon );
++    for ( size_t i = 0; i < count; ++i ) {
++        const auto* entry = skin_catalog::at( weapon, i );
++        if ( entry && entry->id == current ) { active = i / skin_catalog::page_size; break; }
++    }
++    browser.page.replace_items( pages, active );
++    SkinPageChanged( );
++}
++void callbacks::SkinPageChanged( ) {
++    auto& browser = g_menu.main.skin_browser;
++    const int weapon = selected_skin_weapon( );
++    const size_t start = browser.page.get( ) * skin_catalog::page_size;
++    const int current = selected_skin_id( weapon );
++    std::vector< std::string > choices{ "select skin" };
++    size_t active = 0;
++    for ( size_t i = 0; i < skin_catalog::page_size; ++i ) {
++        const auto* entry = skin_catalog::at( weapon, start + i );
++        if ( !entry ) break;
++        choices.emplace_back( std::string( entry->name ) + " [" + std::to_string( entry->id ) + "]" );
++        if ( entry->id == current ) active = i + 1;
++    }
++    browser.skin.replace_items( choices, active );
++}
++void callbacks::SkinBrowserApply( ) {
++    auto& browser = g_menu.main.skin_browser;
++    if ( browser.skin.get( ) == 0 ) return;
++    const int weapon = selected_skin_weapon( );
++    const auto* skin = skin_catalog::at( weapon, browser.page.get( ) * skin_catalog::page_size + browser.skin.get( ) - 1 );
++    if ( !skin ) return;
++    switch ( weapon ) {
++    case 500: g_menu.main.skins.knife.set( 1 ); break;
++    case 514: g_menu.main.skins.knife.set( 2 ); break;
++    case 515: g_menu.main.skins.knife.set( 3 ); break;
++    case 512: g_menu.main.skins.knife.set( 4 ); break;
++    case 505: g_menu.main.skins.knife.set( 5 ); break;
++    case 506: g_menu.main.skins.knife.set( 6 ); break;
++    case 509: g_menu.main.skins.knife.set( 7 ); break;
++    case 507: g_menu.main.skins.knife.set( 8 ); break;
++    case 508: g_menu.main.skins.knife.set( 9 ); break;
++    case 516: g_menu.main.skins.knife.set( 10 ); break;
++    case 5027: g_menu.main.skins.glove.set( 1 ); break;
++    case 5030: g_menu.main.skins.glove.set( 2 ); break;
++    case 5031: g_menu.main.skins.glove.set( 3 ); break;
++    case 5032: g_menu.main.skins.glove.set( 4 ); break;
++    case 5033: g_menu.main.skins.glove.set( 5 ); break;
++    case 5034: g_menu.main.skins.glove.set( 6 ); break;
++    case 5035: g_menu.main.skins.glove.set( 7 ); break;
++    default: break;
++    }
++    if ( weapon >= 5000 ) g_menu.main.skins.glove_id.set( skin->id - 10000 );
++    else if ( auto* control = skin_control( weapon ) ) control->set( skin->id );
++}
++
+ 
+ // execution callbacks..
+ void callbacks::SkinUpdate( ) {
+diff --git a/callbacks.h b/callbacks.h
+index 2e04f43..f528786 100644
+--- a/callbacks.h
++++ b/callbacks.h
+@@ -20,6 +20,10 @@ namespace callbacks {
+ 	bool VisualGroup2( );
+ 	bool VisualGroup3( );
+ 
++	void SkinCategoryChanged( );
++	void SkinWeaponChanged( );
++	void SkinPageChanged( );
++	void SkinBrowserApply( );
+ 	void SkinUpdate( );
+ 	void ForceFullUpdate( );
+ 	void ToggleThirdPerson( );
+diff --git a/dropdown.h b/dropdown.h
+index 4b75378..7310236 100644
+--- a/dropdown.h
++++ b/dropdown.h
+@@ -31,6 +31,15 @@ public:
+ 		select( active );
+ 	}
+ 
++    // Replace navigation choices without invoking the selection callback.
++    __forceinline void replace_items( const std::vector< std::string >& items, size_t active = 0 ) {
++        m_items = items;
++        m_active_item = active < m_items.size( ) ? active : 0;
++        m_open = false;
++        m_anim_height = 0.f;
++        m_h = m_base_h;
++    }
++
+ 	// get index of active item.
+ 	__forceinline size_t get( ) {
+ 		return m_active_item;
+diff --git a/menu.h b/menu.h
+index 454591b..6664c31 100644
+--- a/menu.h
++++ b/menu.h
+@@ -18,6 +18,7 @@ public:
+ 	Slider		  body_scale;
+ 	Slider		  minimal_damage;
+ 	Checkbox	  minimal_damage_hp;
++	Checkbox      lethal_min_damage;
+ 	Checkbox	  penetrate;
+ 	Slider		  penetrate_minimal_damage;
+ 	Checkbox	  penetrate_minimal_damage_hp;
+@@ -121,6 +122,9 @@ public:
+ 		lagfix.setup( XOR( "predict fake-lag" ), XOR( "lagfix" ) );
+ 		RegisterElement( &lagfix, 1 );
+ 
++		lethal_min_damage.setup( XOR( "allow lethal below minimum" ), XOR( "lethal_min_damage" ) );
++		RegisterElement( &lethal_min_damage, 1 );
++
+ 		correct.setup( XOR( "correct anti-aim" ), XOR( "correct" ) );
+ 		RegisterElement( &correct, 1 );
+ 
+@@ -1913,7 +1917,7 @@ public:
+ 		knife.SetCallback( callbacks::SkinUpdate );
+ 		RegisterElement( &knife, 1 );
+ 
+-		glove.setup( XOR( "glove model" ), XOR( "skins_glove_model" ), { XOR( "off" ), XOR( "bloodhound" ), XOR( "sport" ), XOR( "driver" ), XOR( "handwraps" ), XOR( "moto" ), XOR( "specialist" ) } );
++		glove.setup( XOR( "glove model" ), XOR( "skins_glove_model" ), { XOR( "off" ), XOR( "bloodhound" ), XOR( "sport" ), XOR( "driver" ), XOR( "handwraps" ), XOR( "moto" ), XOR( "specialist" ), XOR( "hydra" ) } );
+ 		glove.SetCallback( callbacks::ForceFullUpdate );
+ 		RegisterElement( &glove, 1 );
+ 
+@@ -1923,6 +1927,34 @@ public:
+ 	}
+ };
+ 
++class SkinBrowserTab : public Tab {
++public:
++    Dropdown category;
++    Dropdown weapon;
++    Dropdown page;
++    Dropdown skin;
++
++    void init( ) {
++        SetTitle( XOR( "skin browser" ) );
++        category.setup( XOR( "category" ), "", { "pistols", "rifles", "smgs / heavy", "knives", "gloves" } );
++        category.RemoveFlags( ElementFlags::SAVE );
++        category.SetCallback( callbacks::SkinCategoryChanged );
++        RegisterElement( &category );
++        weapon.setup( XOR( "weapon / model" ), "", { "Desert Eagle" } );
++        weapon.RemoveFlags( ElementFlags::SAVE );
++        weapon.SetCallback( callbacks::SkinWeaponChanged );
++        RegisterElement( &weapon );
++        page.setup( XOR( "skin page" ), "", { "page 1" } );
++        page.RemoveFlags( ElementFlags::SAVE );
++        page.SetCallback( callbacks::SkinPageChanged );
++        RegisterElement( &page, 1 );
++        skin.setup( XOR( "skin" ), "", { "select skin" } );
++        skin.RemoveFlags( ElementFlags::SAVE );
++        skin.SetCallback( callbacks::SkinBrowserApply );
++        RegisterElement( &skin, 1 );
++    }
++};
++
+ class MiscTab : public Tab {
+ public:
+ 	// col1.
+@@ -2245,6 +2277,7 @@ public:
+ 	// misc.
+ 	MovementTab  movement;
+ 	SkinsTab     skins;
++	SkinBrowserTab skin_browser;
+ 	MiscTab	     misc;
+ 	ConfigTab	 config;
+ 
+@@ -2282,6 +2315,10 @@ public:
+ 		RegisterTab( &skins );
+ 		skins.init( );
+ 
++		RegisterTab( &skin_browser );
++		skin_browser.init( );
++		callbacks::SkinCategoryChanged( );
++
+ 		RegisterTab( &misc );
+ 		misc.init( );
+ 
+diff --git a/skins.cpp b/skins.cpp
+index 779204f..465f281 100644
+--- a/skins.cpp
++++ b/skins.cpp
+@@ -80,6 +80,10 @@ void Skins::load( ) {
+ 												XOR( "models/weapons/v_models/arms/glove_specialist/v_glove_specialist.mdl" ),
+ 												XOR( "models/weapons/w_models/arms/glove_specialist/w_glove_specialist.mdl" ) );
+ 
++    m_glove_data[ gloves_t::HYDRA ].setup( 5035,
++        XOR( "models/weapons/v_models/arms/glove_bloodhound/v_glove_bloodhound_hydra.mdl" ),
++        XOR( "models/weapons/w_models/arms/w_glove_bloodhound_hydra.mdl" ) );
++
+ 	m_update_time = 0.f;
+ }
+ 
+diff --git a/skins.h b/skins.h
+index 25c25f8..8b5d189 100644
+--- a/skins.h
++++ b/skins.h
+@@ -77,6 +77,7 @@ public:
+ 		HANDWRAP,
+ 		MOTO,
+ 		SPECIALIST,
++		HYDRA,
+ 		GLOVE_MAX
+ 	};
+ 

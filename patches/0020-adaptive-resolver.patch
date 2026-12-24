@@ -1,0 +1,621 @@
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -67,7 +67,8 @@
+         // A shot with one or fewer choked ticks preserves the networked firing angle.
+         if ( it->m_shot && it->m_lag >= 0 && it->m_lag <= 1 )
+             return current;
+-        if ( !preferred && ( it->m_mode == Modes::RESOLVE_BODY || it->m_mode == Modes::RESOLVE_WALK ) )
++        // Only an observed body update is preferred over a newer valid record.
++        if ( !preferred && it->m_mode == Modes::RESOLVE_BODY )
+             preferred = current;
+ 	}
+ 
+@@ -119,270 +120,61 @@
+ 	}
+ }
+ 
+-void Resolver::SetMode( LagRecord* record ) {
+-	// the resolver has 3 modes to chose from.
+-	// these modes will vary more under the hood depending on what data we have about the player
+-	// and what kind of hack vs. hack we are playing (mm/nospread).
+-
+-    const float speed = record->m_anim_velocity.length_2d( );
+-    const bool grounded = ( record->m_flags & FL_ONGROUND ) != 0;
+-    if ( resolver_feedback::movement_mode( grounded, record->m_fake_walk, speed ) )
+-        record->m_mode = Modes::RESOLVE_WALK;
+-    else
+-        record->m_mode = grounded ? Modes::RESOLVE_STAND : Modes::RESOLVE_AIR;
+-}
+-
+ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+-	AimPlayer* data = &g_aimbot.m_players[ player->index( ) - 1 ];
+-
+-	// mark this record if it contains a shot.
+-	MatchShot( data, record );
+-
+-	// next up mark this record with a resolver mode that will be used.
+-	SetMode( record );
+-
+-    const float firing_yaw = record->m_eye_angles.y;
+-
+-	// store the value for this record.
+-	record->m_away = GetAwayAngle( record);
+-
+-	// we arrived here we can do the acutal resolve.
+-	if( record->m_mode == Modes::RESOLVE_WALK ) 
+-		ResolveWalk( data, record );
+-
+-	else if( record->m_mode == Modes::RESOLVE_STAND )
+-		ResolveStand( data, record );
+-
+-	else if( record->m_mode == Modes::RESOLVE_AIR )
+-		ResolveAir( data, record );
+-
+-    // A networked body-yaw change on a continuous grounded record is an
+-    // observed update; prefer it to a standing timer guess. Do not infer it
+-    // while extrapolating a record or across a dormancy/landing boundary.
+-    if ( record->m_mode != Modes::RESOLVE_WALK && record->m_pred_time == record->m_sim_time &&
+-         data->m_records.size( ) >= 2 && data->m_records.front( ).get( ) == record ) {
+-        LagRecord* previous = data->m_records[ 1 ].get( );
+-        if ( previous && resolver_feedback::observed_body_update( record->m_body, previous->m_body,
+-             record->m_sim_time, previous->m_sim_time, ( record->m_flags & FL_ONGROUND ) != 0,
+-             ( previous->m_flags & FL_ONGROUND ) != 0, previous->dormant( ) ) ) {
+-            record->m_eye_angles.y = record->m_body;
+-            record->m_mode = Modes::RESOLVE_BODY;
++    if ( !player || !record || player->index( ) < 1 || player->index( ) > 64 ) return;
++    AimPlayer* data = &g_aimbot.m_players[ player->index( ) - 1 ];
++    MatchShot( data, record );
++    record->m_away = GetAwayAngle( record );
++    const bool predicted = record->m_pred_time != record->m_sim_time;
++    const vec3_t velocity = predicted ? record->m_pred_velocity : record->m_anim_velocity;
++    const float speed = velocity.length_2d( );
++    const bool velocity_valid = feature_helpers::is_finite( speed ) && speed > .1f;
++    adaptive_resolver::sample sample{};
++    sample.time = record->m_sim_time;
++    sample.eye = record->m_network_yaw;
++    sample.body_yaw = record->m_body;
++    sample.speed = speed;
++    sample.away = record->m_away;
++    sample.grounded = ( ( predicted ? record->m_pred_flags : record->m_flags ) & FL_ONGROUND ) != 0;
++    sample.fake_walk = record->m_fake_walk;
++    sample.velocity_valid = velocity_valid;
++    if ( velocity_valid ) sample.velocity_yaw = math::rad_to_deg( std::atan2( velocity.y, velocity.x ) );
++
++    auto& state = data->m_resolver_state;
++    const bool network_record = !predicted && !data->m_records.empty( ) && data->m_records.front( ).get( ) == record;
++    if ( network_record && adaptive_resolver::valid( sample ) &&
++         ( !state.have_previous || sample.time != state.last_time ) ) {
++        const float gap = sample.time - state.last_time;
++        record->m_resolver_body_update = state.have_previous && state.previous_ground && sample.grounded &&
++            gap > 0.f && gap <= .35f && adaptive_resolver::distance( sample.body_yaw, state.previous_body ) > 1.5f;
++        state.observe( sample );
++        if ( adaptive_resolver::classify( sample ) == adaptive_resolver::moving ) {
++            data->m_body_update = record->m_anim_time + .22f;
++            data->m_body_index = 0;
++        } else if ( record->m_resolver_body_update ) {
+             data->m_body_update = record->m_anim_time + 1.1f;
++            data->m_body_index = 0;
+         }
+     }
+-
+-    if ( resolver_feedback::reliable_shot( record->m_shot, record->m_lag, ShouldOverride( player ), firing_yaw ) ) {
+-        record->m_eye_angles.y = firing_yaw;
++    const auto result = state.choose( sample, record->m_resolver_body_update );
++    record->m_resolver_hypothesis = record->m_resolver_context = -1;
++    if ( result.valid ) {
++        record->m_eye_angles.y = result.yaw;
++        record->m_resolver_hypothesis = result.candidate;
++        record->m_resolver_context = result.movement;
++        record->m_mode = result.body_update ? Modes::RESOLVE_BODY :
++            result.movement == adaptive_resolver::moving ? Modes::RESOLVE_WALK :
++            result.movement == adaptive_resolver::airborne ? Modes::RESOLVE_AIR : Modes::RESOLVE_STAND;
++    }
++    if ( resolver_feedback::reliable_shot( record->m_shot, record->m_lag, ShouldOverride( player ), record->m_network_yaw ) ) {
++        record->m_eye_angles.y = record->m_network_yaw;
+         record->m_mode = Modes::RESOLVE_SHOT;
++        record->m_resolver_hypothesis = record->m_resolver_context = -1;
+     }
+-
+-	if( ShouldOverride( player ) && feature_helpers::is_finite( record->m_body ) && std::fabs( record->m_body ) <= 720.f ) {
+-		const float amount = std::fabs( anti_aim_options::custom_offset( g_menu.main.resolver_extra.override_yaw.get( ) ) );
+-		record->m_eye_angles.y = record->m_body + static_cast< float >( m_mouse_side ) * amount;
+-	}
+-
+-	// normalize the eye angles, doesn't really matter but its clean.
+-	math::NormalizeAngle( record->m_eye_angles.y );
+-}
+-
+-void Resolver::ResolveWalk( AimPlayer* data, LagRecord* record ) {
+-    ++data->m_resolver_epoch;
+-    data->m_resolver_memory.clear( );
+-	// apply lby to eyeangles.
+-	record->m_eye_angles.y = record->m_body;
+-
+-	// delay body update.
+-	data->m_body_update = record->m_anim_time + 0.22f;
+-
+-	// reset stand and body index.
+-	data->m_stand_index  = 0;
+-	data->m_stand_index2 = 0;
+-	data->m_body_index   = 0;
+-	data->m_stored_first = false;
+-	data->m_stored_diff  = 0.f;
+-
+-	// reset prefer air angles.
+-	data->m_prefer_air.clear( );
+-	data->m_prefer_air.push_back( record->m_body );
+-
+-	// reset prefer stand angles.
+-	data->m_prefer_stand.clear( );
+-	data->m_prefer_stand.push_back( record->m_body );
+-
+-	// copy the last record that this player was walking
+-	// we need it later on because it gives us crucial data.
+-	data->m_walk_record.update( record );
+-}
+-
+-void Resolver::ResolveStand2( AimPlayer* data, LagRecord* record ) {
+-
+-	// get predicted away angle for the player.
+-	float away = GetAwayAngle( record );
+-
+-	// stand2 -> no known last move.
+-	record->m_mode = Modes::RESOLVE_STAND2;
+-    if ( data->m_resolver_memory.recall( record->m_body, record->m_sim_time, record->m_eye_angles.y ) ) return;
+-
+-	switch( data->m_stand_index2 % 5 )
+-	{
+-	case 0:
+-		record->m_eye_angles.y = away + 180.f;
+-		break;
+-
+-	case 1:
+-		record->m_eye_angles.y = record->m_body;
+-		break;
+-
+-	case 2:
+-		record->m_eye_angles.y = record->m_body + 180.f;
+-		break;
+-
+-	case 3:
+-		record->m_eye_angles.y = record->m_body + 90.f;
+-		break;
+-
+-	case 4:
+-		record->m_eye_angles.y = record->m_body - 90.f;
+-		break;
+-
+-	default:
+-		return;
+-	}
+-}
+-
+-void Resolver::ResolveStand( AimPlayer* data, LagRecord* record ) {
+-
+-	// get predicted away angle for the player.
+-	float away = GetAwayAngle( record );
+-
+-	// pointer for easy access.
+-	LagRecordMove* move = &data->m_walk_record; 
+-
+-	// no moving context was found.
+-	if( move->m_sim_time <= 0.f || ( move->m_origin - record->m_origin ).length_sqr( ) > 128.f ) 
+-		return ResolveStand2( data, record );
+-
+-	float time_diff = record->m_sim_time - move->m_sim_time;
+-	float diff = math::NormalizedAngle( record->m_body - move->m_body );
+-
+-	// only try this once.
+-	if( data->m_body_index <= 0 ) {
+-
+-		// it has not been time for this first update yet.
+-		if( time_diff < 0.22f || std::abs( diff ) < 35.f )
+-		{
+-			// set angles to current LBY.
+-			record->m_eye_angles.y = record->m_body;
+-
+-			// set resolve mode.
+-			record->m_mode = Modes::RESOLVE_BODY;
+-			return;
+-		}
+-	}
+-
+-	// clear prefer stand.
+-	data->m_prefer_stand.clear( );
+-
+-	if( std::abs( time_diff ) > 1.3f ) {
+-
+-		// LBY SHOULD HAVE UPDATED HERE.
+-		if( record->m_anim_time > data->m_body_update ) {
+-			// only shoot the LBY flick 3 times.
+-			// if we happen to miss then we most likely mispredicted.
+-			if( data->m_body_index <= 3 ) {
+-				data->m_prefer_stand.push_front( record->m_body );
+-				record->m_eye_angles.y = record->m_body;
+-				record->m_mode = Modes::RESOLVE_BODY;
+-				data->m_body_update = record->m_anim_time + 1.1f;
+-				return;
+-			}
+-		}
+-
+-		// ok, no fucking update. apply big resolver.
+-		ResolveStand2( data, record );
+-		return;
+-	}
+-
+-	if( !data->m_stored_first )
+-	{
+-		data->m_stored_diff  = diff;
+-		data->m_stored_first = true;
+-	}
+-
+-	if( record->m_lag <= 1 || !data->m_stored_first || ( move->m_origin - record->m_origin ).length_sqr( ) < 16.f || data->m_body_index > 0 )
+-	{
+-		record->m_mode = Modes::RESOLVE_STAND1;
+-		record->m_eye_angles.y = move->m_body;
+-        if ( data->m_resolver_memory.recall( record->m_body, record->m_sim_time, record->m_eye_angles.y ) ) return;
+-
+-		int act = data->m_player->GetSequenceActivity( record->m_layers[ 3 ].m_sequence );
+-
+-		// only shoot at last moving once.
+-		if( data->m_stand_index == 0 && ( std::abs( diff ) < 90.f || act == 980 ) ) {
+-			record->m_eye_angles.y = move->m_body;
+-			return;
+-		}
+-
+-		// we missed 2 shots.
+-		if ( data->m_stand_index <= 2 ) {
+-			// try backwards.
+-			record->m_eye_angles.y = away + 180.f;
+-		}
+-		// jesus we can fucking stop missing can we?
+-		else {
+-			// lets just hope they switched ang after move.
+-			record->m_eye_angles.y = move->m_body + 180.f;
+-		}
+-
+-		if( data->m_stand_index > 4 || act != 980 )
+-			ResolveStand2( data, record );
+-
+-		return;
+-	}
+-
+-	// big update.
+-	record->m_eye_angles.y = record->m_body;
+-	record->m_mode = Modes::RESOLVE_BODY;
+-	data->m_body_update = record->m_anim_time + 1.1f;
++    if ( ShouldOverride( player ) && feature_helpers::is_finite( record->m_body ) && std::fabs( record->m_body ) <= 720.f ) {
++        const float amount = std::fabs( anti_aim_options::custom_offset( g_menu.main.resolver_extra.override_yaw.get( ) ) );
++        record->m_eye_angles.y = record->m_body + static_cast< float >( m_mouse_side ) * amount;
++        record->m_resolver_hypothesis = record->m_resolver_context = -1;
++    }
++    math::NormalizeAngle( record->m_eye_angles.y );
+ }
+-
+-void Resolver::ResolveAir( AimPlayer* data, LagRecord* record ) {
+- 
+-	// we have barely any speed. 
+-	// either we jumped in place or we just left the ground.
+-	// or someone is trying to fool our resolver.
+-	if( record->m_velocity.length_2d( ) < 150.f ) {
+-
+-		// invoke our stand resolver.
+-		record->m_eye_angles.y = record->m_body;
+-
+-		// we are done.
+-		return;
+-	}
+-
+-	// invalidate.
+-	data->m_walk_record = LagRecordMove{ };
+-
+-	// try to predict the direction of the player based on his velocity direction.
+-	// this should be a rough estimation of where he is looking.
+-	float velyaw = math::rad_to_deg( std::atan2( record->m_velocity.y, record->m_velocity.x ) );
+-
+-	// bruteforce.
+-	switch( data->m_missed_shots % 4 ) {
+-	case 0:
+-		record->m_eye_angles.y = record->m_body;
+-		break;
+-
+-	case 1:
+-		record->m_eye_angles.y = velyaw - 180.f;
+-		break;
+-
+-	case 2:
+-		record->m_eye_angles.y = velyaw - 90.f;
+-		break;
+-
+-	case 3:
+-		record->m_eye_angles.y = velyaw + 90.f;
+-		break;
+-	}
+-}
+\ No newline at end of file
+diff --git a/resolver.h b/resolver.h
+--- a/resolver.h
++++ b/resolver.h
+@@ -9,11 +9,8 @@
+ 		RESOLVE_NONE = 0,
+ 		RESOLVE_WALK,
+ 		RESOLVE_STAND,
+-		RESOLVE_STAND1,
+-		RESOLVE_STAND2,
+ 		RESOLVE_AIR,
+ 		RESOLVE_BODY,
+-		RESOLVE_STOPPED_MOVING,
+         RESOLVE_SHOT,
+ 	};
+ 
+@@ -30,13 +27,7 @@
+ 	float GetAwayAngle( LagRecord* record );
+ 
+ 	void MatchShot( AimPlayer* data, LagRecord* record );
+-	void SetMode( LagRecord* record );
+-
+ 	void ResolveAngles( Player* player, LagRecord* record );
+-	void ResolveWalk( AimPlayer* data, LagRecord* record );
+-	void ResolveStand2( AimPlayer* data, LagRecord* record );
+-	void ResolveStand( AimPlayer* data, LagRecord* record );
+-	void ResolveAir( AimPlayer* data, LagRecord* record );
+ };
+ 
+ extern Resolver g_resolver;
+\ No newline at end of file
+diff --git a/lagrecord.h b/lagrecord.h
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -79,6 +79,9 @@
+ 	int    m_pred_flags;
+ 
+ 	// resolver stuff.
++    float m_network_yaw{};
++    int m_resolver_hypothesis{ -1 }, m_resolver_context{ -1 };
++    bool m_resolver_body_update{};
+ 	size_t m_mode;
+ 	bool   m_fake_walk;
+ 	bool   m_shot;
+@@ -142,6 +145,9 @@
+ 		// normalize eye angles.
+ 		m_eye_angles.normalize( );
+ 		math::clamp( m_eye_angles.x, -90.f, 90.f );
++        m_network_yaw = m_eye_angles.y;
++        m_resolver_hypothesis = m_resolver_context = -1;
++        m_resolver_body_update = false;
+ 
+ 		// get lag.
+ 		m_lag = game::TIME_TO_TICKS( m_sim_time - m_old_sim_time );
+diff --git a/aimbot.h b/aimbot.h
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "resolver_feedback.h"
++#include "adaptive_resolver.h"
+ #include "animation_reconstruction.h"
+ 
+ enum HitscanMode : int {
+@@ -56,18 +57,11 @@
+ 	int       m_shots;
+ 	int       m_missed_shots;
+     std::uint32_t m_resolver_epoch{};
+-    resolver_feedback::angle_memory m_resolver_memory{};
+-	LagRecordMove m_walk_record;
+-
++    adaptive_resolver::state m_resolver_state{};
++    std::uint32_t m_resolver_ticket{};
+ 	float     m_body_update;
+-
+-	int m_stand_index;
+-	int m_stand_index2;
+ 	int m_body_index;
+ 
+-	bool m_stored_first;
+-	float m_stored_diff;
+-
+ 	std::deque< float > m_prefer_stand;
+ 	std::deque< float > m_prefer_air;
+ public:
+@@ -81,17 +75,15 @@
+ public:
+ 	void reset( ) {
+         ++m_resolver_epoch;
+-        m_resolver_memory.clear( );
++        m_resolver_state.clear( );
++        m_resolver_ticket = 0;
+         m_resolver_anim_valid = false;
+ 		m_player       = nullptr;
+ 		m_spawn        = 0.f;
+-		m_walk_record  = LagRecordMove{};
+ 		m_shots        = 0;
+ 		m_missed_shots = 0;
+ 		m_body_update  = FLT_MAX;
+-        m_stand_index = m_stand_index2 = m_body_index = 0;
+-        m_stored_first = false;
+-        m_stored_diff = 0.f;
++        m_body_index = 0;
+ 
+ 		m_prefer_stand.clear( );
+ 		m_prefer_air.clear( );
+@@ -144,6 +136,7 @@
+ 	ang_t      m_angle;
+ 	vec3_t     m_aim;
+ 	float      m_damage;
++    int        m_hitgroup;
+ 	LagRecord* m_record;
+ 
+ 	// fake latency stuff.
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -248,12 +248,10 @@
+             // A PVS gap breaks continuity of the reconstructed animation and resolver state.
+             m_resolver_anim_valid = false;
+             ++m_resolver_epoch;
+-            m_resolver_memory.clear( );
+-            m_walk_record = LagRecordMove{};
++            m_resolver_state.clear( );
++            m_resolver_ticket = 0;
+             m_body_update = FLT_MAX;
+-            m_body_index = m_stand_index = m_stand_index2 = m_missed_shots = 0;
+-            m_stored_first = false;
+-            m_stored_diff = 0.f;
++            m_body_index = m_missed_shots = 0;
+             m_prefer_stand.clear( );
+             m_prefer_air.clear( );
+ 			// add new record.
+@@ -303,14 +301,11 @@
+ void AimPlayer::OnRoundStart( Player *player ) {
+     this->reset( );
+ 	m_player	   = player;
+-	m_walk_record  = LagRecordMove{ };
+ 	m_shots		   = 0;
+ 	m_missed_shots = 0;
+ 
+ 	// reset stand and body index.
+ 	m_body_update  = FLT_MAX;
+-	m_stand_index  = 0;
+-	m_stand_index2 = 0;
+ 	m_body_index   = 0;
+ 	
+ 	// reset hitscan vars.
+@@ -484,6 +479,7 @@
+ 	m_aim = vec3_t{ };
+ 	m_angle = ang_t{ };
+ 	m_damage = 0.f;
++    m_hitgroup = HITGROUP_GENERIC;
+ 	m_record = nullptr;
+ 	m_stop = false;
+ 
+@@ -669,6 +665,7 @@
+ 		m_target = best.player;
+ 		m_aim = best.pos;
+ 		m_damage = best.damage;
++        m_hitgroup = best.hitgroup;
+ 		m_record = best.record;
+ 
+ 		// write data, needed for traces / etc.
+@@ -1198,7 +1195,7 @@
+ 				g_csgo.m_engine->SetViewAngles( m_angle );
+ 			
+ 			// store fired shot.
+-			g_shots.OnShotFire( m_target, m_damage, 0, m_record );
++			g_shots.OnShotFire( m_target, m_damage, m_hitgroup, m_record );
+ 		}
+ 
+ 		// norecoil.
+diff --git a/shots.h b/shots.h
+--- a/shots.h
++++ b/shots.h
+@@ -3,7 +3,7 @@
+ 
+ class ShotRecord {
+ public:
+-	__forceinline ShotRecord( ) : m_target{}, m_record{}, m_time{}, m_lat{}, m_damage{}, m_pos{}, m_target_index{}, m_resolver_epoch{}, m_target_spawn{}, m_range{ 8192.f }, m_impact_pos{}, m_feedback{} {}
++	__forceinline ShotRecord( ) : m_target{}, m_record{}, m_time{}, m_lat{}, m_damage{}, m_pos{}, m_target_index{}, m_resolver_epoch{}, m_resolver_ticket{}, m_target_spawn{}, m_range{ 8192.f }, m_impact_pos{}, m_feedback{} {}
+ 
+ public:
+ 	Player*    m_target;
+@@ -11,7 +11,8 @@
+ 	float      m_time, m_lat, m_damage;
+ 	vec3_t     m_pos;
+     int        m_target_index;
+-    std::uint32_t m_resolver_epoch;
++    std::uint32_t m_resolver_epoch, m_resolver_ticket;
++    int        m_aimed_hitgroup{};
+     float      m_target_spawn, m_range;
+     vec3_t     m_impact_pos;
+     resolver_feedback::shot_state m_feedback;
+@@ -42,7 +43,7 @@
+     };
+ 
+ public:
+-	void OnShotFire( Player* target, float damage, int bullets, LagRecord* record );
++	void OnShotFire( Player* target, float damage, int aimed_hitgroup, LagRecord* record );
+     void Process( );
+     void Reset( );
+ 	void OnImpact( IGameEvent* evt );
+diff --git a/shots.cpp b/shots.cpp
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -2,7 +2,7 @@
+ 
+ Shots g_shots{ };
+ 
+-void Shots::OnShotFire( Player *target, float damage, int bullets, LagRecord *record ) {
++void Shots::OnShotFire( Player *target, float damage, int aimed_hitgroup, LagRecord *record ) {
+ 
+     if ( !target || !record || !g_cl.m_local || target->index( ) < 1 || target->index( ) > 64 ) {
+         return;
+@@ -16,6 +16,9 @@
+ 	shot.m_record = std::make_shared< LagRecord >( *record );
+     shot.m_target_index = target->index( );
+     shot.m_resolver_epoch = data->m_resolver_epoch;
++    if ( ++data->m_resolver_ticket == 0 ) ++data->m_resolver_ticket;
++    shot.m_resolver_ticket = data->m_resolver_ticket;
++    shot.m_aimed_hitgroup = aimed_hitgroup;
+     shot.m_target_spawn = target->m_flSpawnTime( );
+     if ( g_cl.m_weapon_info && feature_helpers::is_finite( g_cl.m_weapon_info->m_range ) &&
+          g_cl.m_weapon_info->m_range > 0.f && g_cl.m_weapon_info->m_range <= 16384.f ) {
+@@ -146,14 +149,15 @@
+         const float trace_distance = ( trace.m_endpos - shot.m_pos ).length( );
+         const bool intersects = trace.m_entity == target && resolver_feedback::plausible_impact( trace_distance, impact_distance );
+         backup.restore( target );
+-        if ( !intersects ) continue;
+-        const size_t mode = shot.m_record->m_mode;
+-        if ( mode == Resolver::Modes::RESOLVE_BODY ) ++data->m_body_index;
+-        else if ( mode == Resolver::Modes::RESOLVE_STAND || mode == Resolver::Modes::RESOLVE_STAND1 ) ++data->m_stand_index;
+-        else if ( mode == Resolver::Modes::RESOLVE_STAND2 ) ++data->m_stand_index2;
+-        else if ( mode != Resolver::Modes::RESOLVE_AIR ) continue;
+-        if ( mode == Resolver::Modes::RESOLVE_STAND || mode == Resolver::Modes::RESOLVE_STAND1 || mode == Resolver::Modes::RESOLVE_STAND2 )
+-            data->m_resolver_memory.clear( );
++        // Only a head-directed ray through the recorded head is evidence about yaw.
++        if ( !intersects || shot.m_aimed_hitgroup != HITGROUP_HEAD || trace.m_hitgroup != HITGROUP_HEAD ||
++             shot.m_record->m_resolver_hypothesis < 0 || shot.m_record->m_resolver_context < 0 ) continue;
++        data->m_resolver_state.add_feedback( shot.m_resolver_ticket, shot.m_record->m_resolver_context,
++            shot.m_record->m_resolver_hypothesis, shot.m_record->m_eye_angles.y, shot.m_record->m_body,
++            shot.m_record->m_network_yaw, shot.m_record->m_sim_time, false );
++        if ( shot.m_record->m_mode == Resolver::Modes::RESOLVE_BODY ) ++data->m_body_index;
++        if ( shot.m_record->m_mode == Resolver::Modes::RESOLVE_AIR ) data->m_prefer_air.clear( );
++        else data->m_prefer_stand.clear( );
+         ++data->m_missed_shots;
+         shot.m_feedback.counted = true;
+     }
+@@ -243,23 +247,24 @@
+     AimPlayer* data = &g_aimbot.m_players[ victim - 1 ];
+     if ( data->m_player != target || data->m_resolver_epoch != shot->m_resolver_epoch ) return;
+     const size_t mode = shot->m_record->m_mode;
+-    // Correct a late hurt only if this particular shot was already counted as a miss.
+     if ( shot->m_feedback.counted ) {
++        data->m_resolver_state.remove_feedback( shot->m_resolver_ticket );
+         if ( mode == Resolver::Modes::RESOLVE_BODY && data->m_body_index > 0 ) --data->m_body_index;
+-        else if ( ( mode == Resolver::Modes::RESOLVE_STAND || mode == Resolver::Modes::RESOLVE_STAND1 ) && data->m_stand_index > 0 ) --data->m_stand_index;
+-        else if ( mode == Resolver::Modes::RESOLVE_STAND2 && data->m_stand_index2 > 0 ) --data->m_stand_index2;
++        if ( data->m_missed_shots > 0 ) --data->m_missed_shots;
+         shot->m_feedback.counted = false;
+     }
+-    data->m_missed_shots = 0;
+-    if ( group == HITGROUP_HEAD ) {
+-        if ( mode == Resolver::Modes::RESOLVE_STAND || mode == Resolver::Modes::RESOLVE_STAND1 || mode == Resolver::Modes::RESOLVE_STAND2 ) {
+-            data->m_prefer_stand.clear( );
+-            data->m_prefer_stand.push_front( shot->m_record->m_eye_angles.y );
+-            data->m_resolver_memory.remember( shot->m_record->m_eye_angles.y, shot->m_record->m_body, shot->m_record->m_sim_time );
+-        }
+-        else if ( mode == Resolver::Modes::RESOLVE_AIR ) {
++    // A body hit does not establish the head angle. A confirmed head hit does.
++    if ( group == HITGROUP_HEAD && shot->m_record->m_resolver_hypothesis >= 0 &&
++         shot->m_record->m_resolver_context >= 0 ) {
++        data->m_resolver_state.add_feedback( shot->m_resolver_ticket, shot->m_record->m_resolver_context,
++            shot->m_record->m_resolver_hypothesis, shot->m_record->m_eye_angles.y, shot->m_record->m_body,
++            shot->m_record->m_network_yaw, shot->m_record->m_sim_time, true );
++        if ( mode == Resolver::Modes::RESOLVE_AIR ) {
+             data->m_prefer_air.clear( );
+             data->m_prefer_air.push_front( shot->m_record->m_eye_angles.y );
++        } else {
++            data->m_prefer_stand.clear( );
++            data->m_prefer_stand.push_front( shot->m_record->m_eye_angles.y );
+         }
+     }
+ }

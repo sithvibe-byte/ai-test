@@ -1,0 +1,341 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 92d20a2..c56647a 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -10,6 +10,9 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	if ( !state )
+ 		return;
+ 
++    // Reconstruct on a private historical state and restore the engine's live state.
++    animation_reconstruction::scoped_state< CCSGOPlayerAnimState > animation_guard( *state, m_resolver_anim_state, m_resolver_anim_valid );
++
+ 	// player respawned.
+ 	if ( m_player->m_flSpawnTime( ) != m_spawn ) {
+ 		// reset animation state.
+@@ -40,6 +43,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	backup.m_duck = m_player->m_flDuckAmount( );
+ 	backup.m_body = m_player->m_flLowerBodyYawTarget( );
+ 	backup.m_eye_angles = m_player->m_angEyeAngles( );
++    backup.m_abs_angles = m_player->GetAbsAngles( );
+ 	m_player->GetPoseParameters( backup.m_poses );
+ 	m_player->GetAnimLayers( backup.m_layers );
+ 
+@@ -141,6 +145,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 		if( size > 5 )
+ 			break;
+ 
++        if ( cur->dormant( ) ) break;
+ 		consistency += static_cast< size_t >( std::max( 0, cur->m_lag ) );
+ 		++size;
+ 	}
+@@ -154,6 +159,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 
+ 	// set stuff before animating.
+ 	m_player->m_vecOrigin( ) = record->m_origin;
++    m_player->SetAbsOrigin( record->m_origin );
+ 	m_player->m_vecVelocity( ) = m_player->m_vecAbsVelocity( ) = record->m_anim_velocity;
+ 	m_player->m_flLowerBodyYawTarget( ) = record->m_body;
+ 
+@@ -174,6 +180,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	// store updated/animated poses and rotation in lagrecord.
+ 	m_player->GetPoseParameters( record->m_poses );
+ 	record->m_abs_ang = m_player->GetAbsAngles( );
++    animation_guard.save( );
+ 
+ 	// restore backup data.
+ 	m_player->m_vecOrigin( ) = backup.m_origin;
+@@ -186,6 +193,7 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	m_player->m_angEyeAngles( ) = backup.m_eye_angles;
+ 	m_player->SetPoseParameters( backup.m_poses );
+ 	m_player->SetAbsOrigin( backup.m_abs_origin );
++    m_player->SetAbsAngles( backup.m_abs_angles );
+ 	m_player->SetAnimLayers( backup.m_layers );
+ 
+ 	// restore globals.
+@@ -237,6 +245,17 @@ void AimPlayer::OnNetUpdate( Player *player ) {
+ 		}
+ 
+ 		if ( insert ) {
++            // A PVS gap breaks continuity of the reconstructed animation and resolver state.
++            m_resolver_anim_valid = false;
++            ++m_resolver_epoch;
++            m_resolver_memory.clear( );
++            m_walk_record = LagRecordMove{};
++            m_body_update = FLT_MAX;
++            m_body_index = m_stand_index = m_stand_index2 = m_missed_shots = 0;
++            m_stored_first = false;
++            m_stored_diff = 0.f;
++            m_prefer_stand.clear( );
++            m_prefer_air.clear( );
+ 			// add new record.
+ 			m_records.emplace_front( std::make_shared< LagRecord >( player ) );
+ 
+@@ -250,7 +269,7 @@ void AimPlayer::OnNetUpdate( Player *player ) {
+ 		return;
+ 	}
+ 
+-	bool update = ( m_records.empty( ) || player->m_flSimulationTime( ) != m_records.front( ).get( )->m_sim_time );
++	bool update = ( m_records.empty( ) || m_records.front( )->dormant( ) || player->m_flSimulationTime( ) != m_records.front( )->m_sim_time );
+ 
+ 	// this is the first data update we are receving
+ 	// OR we received data with a newer simulation context.
+@@ -268,8 +287,12 @@ void AimPlayer::OnNetUpdate( Player *player ) {
+ 		// call resolver.
+ 		UpdateAnimations( current );
+ 
+-		// create bone matrix for this record.
+-		g_bones.setup( m_player, nullptr, current );
++		// Build record bones using the reconstructed state, without changing live rendering.
++        CCSGOPlayerAnimState* state = m_player->m_PlayerAnimState( );
++        if ( state && m_resolver_anim_valid ) {
++            animation_reconstruction::scoped_state< CCSGOPlayerAnimState > guard( *state, m_resolver_anim_state, m_resolver_anim_valid );
++            g_bones.setup( m_player, nullptr, current );
++        }
+ 	}
+ 
+ 	// no need to store insane amt of data.
+diff --git a/aimbot.h b/aimbot.h
+index 8e2117b..b635891 100644
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "resolver_feedback.h"
++#include "animation_reconstruction.h"
+ 
+ enum HitscanMode : int {
+ 	NORMAL  = 0,
+@@ -13,7 +14,7 @@ struct AnimationBackup_t {
+ 	vec3_t           m_velocity, m_abs_velocity;
+ 	int              m_flags, m_eflags;
+ 	float            m_duck, m_body;
+-	ang_t            m_eye_angles;
++	ang_t            m_eye_angles, m_abs_angles;
+ 	float            m_poses[ 24 ];
+ 	C_AnimationLayer m_layers[ 13 ];
+ };
+@@ -44,6 +45,8 @@ public:
+ 	// essential data.
+ 	Player*   m_player;
+ 	float	  m_spawn;
++    CCSGOPlayerAnimState m_resolver_anim_state{};
++    bool m_resolver_anim_valid{};
+ 	records_t m_records;
+ 
+ 	// aimbot data.
+@@ -79,6 +82,7 @@ public:
+ 	void reset( ) {
+         ++m_resolver_epoch;
+         m_resolver_memory.clear( );
++        m_resolver_anim_valid = false;
+ 		m_player       = nullptr;
+ 		m_spawn        = 0.f;
+ 		m_walk_record  = LagRecordMove{};
+diff --git a/bonesetup.cpp b/bonesetup.cpp
+index 847dda3..17c53ff 100644
+--- a/bonesetup.cpp
++++ b/bonesetup.cpp
+@@ -44,7 +44,7 @@ bool Bones::BuildBones( Player* target, int mask, BoneArray* out, LagRecord* rec
+ 
+ 	// prevent the game from calling ShouldSkipAnimationFrame.
+ 	auto bSkipAnimationFrame = *reinterpret_cast< int* >( uintptr_t( target ) + 0x260 );
+-	*reinterpret_cast< int* >( uintptr_t( target ) + 0x260 ) = NULL;
++	*reinterpret_cast< int* >( uintptr_t( target ) + 0x260 ) = 0;
+ 
+ 	// backup original.
+ 	backup_origin  = target->GetAbsOrigin( );
+@@ -52,6 +52,7 @@ bool Bones::BuildBones( Player* target, int mask, BoneArray* out, LagRecord* rec
+ 	target->GetPoseParameters( backup_poses );
+ 	target->GetAnimLayers( backup_layers );
+ 
++    const int saved_effects = target->m_fEffects( );
+ 	// set non interpolated data.
+ 	target->AddEffect( EF_NOINTERP );
+ 	target->SetAbsOrigin( record->m_pred_origin );
+@@ -65,10 +66,10 @@ bool Bones::BuildBones( Player* target, int mask, BoneArray* out, LagRecord* rec
+ 
+ 	// setup our bones.
+ 	target->InvalidateBoneCache( );
+-	target->SetupBones( out, 128, mask, record->m_pred_time );
++    const bool built = target->SetupBones( out, 128, mask, record->m_pred_time );
+ 
+ 	// restore original interpolated entity data.
+-	target->RemoveEffect( EF_NOINTERP );
++    target->m_fEffects( ) = saved_effects;
+ 	target->SetAbsOrigin( backup_origin );
+ 	target->SetAbsAngles( backup_angles );
+ 	target->SetPoseParameters( backup_poses );
+@@ -80,5 +81,5 @@ bool Bones::BuildBones( Player* target, int mask, BoneArray* out, LagRecord* rec
+ 	// allow the game to call ShouldSkipAnimationFrame.
+ 	*reinterpret_cast< int* >( uintptr_t( target ) + 0x260 ) = bSkipAnimationFrame;
+ 
+-	return true;
++	return built;
+ }
+\ No newline at end of file
+diff --git a/clientdll.cpp b/clientdll.cpp
+index 9081b1c..a4c4f0d 100644
+--- a/clientdll.cpp
++++ b/clientdll.cpp
+@@ -57,15 +57,6 @@ void Hooks::FrameStageNotify( Stage_t stage ) {
+         // draw our custom beams.
+         g_visuals.DrawBeams( );
+ 
+-		// kill interpolation.
+-		for( int i{ 1 }; i <= g_csgo.m_globals->m_max_clients; ++i ) {
+-			Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
+-
+-			if( !g_aimbot.IsValidTarget( player ) )
+-				continue;
+-
+-			player->SetInterpolation( false );
+-		}
+ 	}
+ 
+ 	// call og.
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+index c96bab6..6d0d164 100644
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -105,8 +105,11 @@ bool LagCompensation::StartPrediction( AimPlayer* data ) {
+ 
+ 	// backup the animation state.
+ 	CCSGOPlayerAnimState backup{};
+-	if( state )
++	if( state ) {
+ 		std::memcpy( &backup, state, sizeof( CCSGOPlayerAnimState ) );
++        if ( data->m_resolver_anim_valid )
++            std::memcpy( state, &data->m_resolver_anim_state, sizeof( CCSGOPlayerAnimState ) );
++    }
+ 
+ 	// add in the shot prediction here.
+ 	int shot = 0;
+@@ -234,19 +237,16 @@ bool LagCompensation::StartPrediction( AimPlayer* data ) {
+ 		}
+ 	}
+ 
+-	// restore state.
+-	if( state )
+-		std::memcpy( state, &backup, sizeof( CCSGOPlayerAnimState ) );
+-
+-	if( pred <= 0 )
+-		return true;
+-
+-	// lagcomp broken, invalidate bones.
+-	record->invalidate( );
+-
+-	// re-setup bones for this record.
+-	g_bones.setup( data->m_player, nullptr, record );
+-
++    if ( pred > 0 ) {
++        // Match the original record-building state while preserving the live state.
++        if ( state ) {
++            const CCSGOPlayerAnimState& record_state = data->m_resolver_anim_valid ? data->m_resolver_anim_state : backup;
++            std::memcpy( state, &record_state, sizeof( CCSGOPlayerAnimState ) );
++        }
++        record->invalidate( );
++        g_bones.setup( data->m_player, nullptr, record );
++    }
++    if ( state ) std::memcpy( state, &backup, sizeof( CCSGOPlayerAnimState ) );
+ 	return true;
+ }
+ 
+@@ -384,6 +384,14 @@ void LagCompensation::PredictAnimations( CCSGOPlayerAnimState* state, LagRecord*
+ 	backup.flags     = player->m_fFlags( );
+ 	backup.eflags    = player->m_iEFlags( );
+ 	backup.velocity  = player->m_vecAbsVelocity( );
++    const ang_t saved_angles = player->GetAbsAngles( );
++    const vec3_t saved_origin = player->m_vecOrigin( );
++    const vec3_t saved_abs_origin = player->GetAbsOrigin( );
++    const vec3_t saved_net_velocity = player->m_vecVelocity( );
++    float saved_poses[ 24 ];
++    C_AnimationLayer saved_layers[ 13 ];
++    player->GetPoseParameters( saved_poses );
++    player->GetAnimLayers( saved_layers );
+ 
+ 	// set globals appropriately for animation.
+ 	g_csgo.m_globals->m_curtime   = record->m_pred_time;
+@@ -395,6 +403,9 @@ void LagCompensation::PredictAnimations( CCSGOPlayerAnimState* state, LagRecord*
+ 
+ 	// set predicted flags and velocity.
+ 	player->m_fFlags( )         = record->m_pred_flags;
++    player->m_vecOrigin( ) = record->m_pred_origin;
++    player->SetAbsOrigin( record->m_pred_origin );
++    player->m_vecVelocity( ) = record->m_pred_velocity;
+ 	player->m_vecAbsVelocity( ) = record->m_pred_velocity;
+ 
+ 	// enable re-animation in the same frame if animated already.
+@@ -423,4 +434,10 @@ void LagCompensation::PredictAnimations( CCSGOPlayerAnimState* state, LagRecord*
+ 	player->m_fFlags( )         = backup.flags;
+ 	player->m_iEFlags( )        = backup.eflags;
+ 	player->m_vecAbsVelocity( ) = backup.velocity;
++    player->m_vecVelocity( ) = saved_net_velocity;
++    player->m_vecOrigin( ) = saved_origin;
++    player->SetAbsOrigin( saved_abs_origin );
++    player->SetAbsAngles( saved_angles );
++    player->SetPoseParameters( saved_poses );
++    player->SetAnimLayers( saved_layers );
+ }
+\ No newline at end of file
+diff --git a/player.cpp b/player.cpp
+index aff7316..ba89cf4 100644
+--- a/player.cpp
++++ b/player.cpp
+@@ -30,8 +30,10 @@ void Hooks::UpdateClientSideAnimation( ) {
+ 	if( !player || !player->alive( ) )
+ 		return g_hooks.m_UpdateClientSideAnimation( this );
+ 
+-	if( player->index( ) != g_csgo.m_engine->GetLocalPlayer( ) )
+-		return;
++	if( player->index( ) != g_csgo.m_engine->GetLocalPlayer( ) ) {
++        if ( g_bones.m_running ) return;
++        return g_hooks.m_UpdateClientSideAnimation( this );
++    }
+ 
+ 	if( g_cl.m_processing )
+ 		g_cl.SetAngles( );
+diff --git a/resolver.cpp b/resolver.cpp
+index ec17e77..ce07722 100644
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -53,7 +53,8 @@ LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
+ 
+     // iterate records.
+ 	for( const auto &it : data->m_records ) {
+-		if( !it->m_setup || it->dormant( ) || it->immune( ) || !it->valid( ) )
++        if ( it->dormant( ) ) break;
++		if( !it->m_setup || it->immune( ) || !it->valid( ) )
+ 			continue;
+ 
+         // get current record.
+@@ -75,22 +76,14 @@ LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
+ }
+ 
+ LagRecord* Resolver::FindLastRecord( AimPlayer* data ) {
+-    LagRecord* current;
+-
+-	if( data->m_records.empty( ) )
+-		return nullptr;
+-
+-	// iterate records in reverse.
+-	for( auto it = data->m_records.crbegin( ); it != data->m_records.crend( ); ++it ) {
+-		current = it->get( );
+-
+-		// if this record is valid.
+-		// we are done since we iterated in reverse.
+-		if( current->m_setup && current->valid( ) && !current->immune( ) && !current->dormant( ) )
+-			return current;
+-	}
+-
+-	return nullptr;
++    LagRecord* last = nullptr;
++    // Do not select a record from before the player left the PVS.
++    for ( const auto& entry : data->m_records ) {
++        LagRecord* current = entry.get( );
++        if ( current->dormant( ) ) break;
++        if ( current->m_setup && current->valid( ) && !current->immune( ) ) last = current;
++    }
++    return last;
+ }
+ 
+ float Resolver::GetAwayAngle( LagRecord* record ) {

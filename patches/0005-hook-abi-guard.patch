@@ -1,0 +1,14 @@
+diff --git a/hooks.cpp b/hooks.cpp
+index ec477bd..1d0a955 100644
+--- a/hooks.cpp
++++ b/hooks.cpp
+@@ -1,5 +1,9 @@
+ #include "includes.h"
+ 
++// The hook table stores raw x86 function addresses extracted from member pointers.
++static_assert( sizeof( void* ) == 4 && sizeof( &Hooks::CreateMove ) == sizeof( void* ),
++    "Hooks require the 32-bit MSVC-compatible member-function pointer ABI" );
++
+ Hooks                g_hooks{ };;
+ CustomEntityListener g_custom_entity_listener{ };;
+ 

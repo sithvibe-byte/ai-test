@@ -1,0 +1,268 @@
+name: Windows x86 test build
+
+on:
+  push:
+    branches:
+      - coderabbit/csgo-practice-visuals/cf4aed1e
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out build configuration
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Test visual and prediction helpers
+        run: |
+          for test in feature_helpers_test twist_math_test visual_options_test anti_aim_options_test hitchance_math_test network_history_test movement_options_test resolver_controls_test chams_rotation_test hitscan_math_test skin_catalog_test gk_options_test multipoint_math_test gk_animation_test resolver_feedback_test animation_reconstruction_test adaptive_resolver_test bone_cache_isolation_test menu_layout_test foot_yaw_test impact_marker_test; do
+            g++ -std=c++17 -O2 -ffast-math -Wall -Wextra -Werror "tests/${test}.cpp" -o "/tmp/${test}"
+            "/tmp/${test}"
+          done
+
+      - name: Test prediction and menu integration
+        run: |
+          set -e
+          git -c core.autocrlf=false clone --no-checkout https://github.com/simv0lofficial/supremacy-12.04.2018.git "$RUNNER_TEMP/fakelag-upstream"
+          git -C "$RUNNER_TEMP/fakelag-upstream" -c core.autocrlf=false checkout --detach 05f689fee7aa08d7416b4cc7e3f838aa0869536d
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            if [ "$(basename "$patch")" = "0030-menu-redesign.patch" ]; then cp "$RUNNER_TEMP/fakelag-upstream/menu.h" "$RUNNER_TEMP/menu-before-redesign.h"; fi
+            if [ "$(basename "$patch")" = "0032-aimbot-scan-performance.patch" ]; then mkdir -p "$RUNNER_TEMP/aimbot-baseline"; cp "$RUNNER_TEMP/fakelag-upstream/aimbot.cpp" "$RUNNER_TEMP/aimbot-baseline/aimbot.cpp"; fi
+            git -C "$RUNNER_TEMP/fakelag-upstream" apply "$patch"
+          done
+          cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
+          python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/foot_yaw_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/foot_yaw_model_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/body_preference_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/head_miss_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/aim_alignment_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/resolver_drag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/chams_material_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/menu_contract_test.py "$RUNNER_TEMP/menu-before-redesign.h" "$RUNNER_TEMP/fakelag-upstream/menu.h"
+          python3 tests/menu_ui_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+
+  build:
+    needs: unit-tests
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Check out build configuration
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Test helpers with the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
+          $testExe = Join-Path $env:RUNNER_TEMP 'feature-helpers-test.exe'
+          $twistExe = Join-Path $env:RUNNER_TEMP 'twist-math-test.exe'
+          $visualExe = Join-Path $env:RUNNER_TEMP 'visual-options-test.exe'
+          $antiAimExe = Join-Path $env:RUNNER_TEMP 'anti-aim-options-test.exe'
+          $hitchanceExe = Join-Path $env:RUNNER_TEMP 'hitchance-math-test.exe'
+          $networkExe = Join-Path $env:RUNNER_TEMP 'network-history-test.exe'
+          $movementExe = Join-Path $env:RUNNER_TEMP 'movement-options-test.exe'
+          $resolverExe = Join-Path $env:RUNNER_TEMP 'resolver-controls-test.exe'
+          $rotationExe = Join-Path $env:RUNNER_TEMP 'chams-rotation-test.exe'
+          $hitscanExe = Join-Path $env:RUNNER_TEMP 'hitscan-math-test.exe'
+          $catalogExe = Join-Path $env:RUNNER_TEMP 'skin-catalog-test.exe'
+          $gkExe = Join-Path $env:RUNNER_TEMP 'gk-options-test.exe'
+          $multipointExe = Join-Path $env:RUNNER_TEMP 'multipoint-math-test.exe'
+          $gkAnimationExe = Join-Path $env:RUNNER_TEMP 'gk-animation-test.exe'
+          $feedbackExe = Join-Path $env:RUNNER_TEMP 'resolver-feedback-test.exe'
+          $reconstructionExe = Join-Path $env:RUNNER_TEMP 'animation-reconstruction-test.exe'
+          $adaptiveExe = Join-Path $env:RUNNER_TEMP 'adaptive-resolver-test.exe'
+          $boneCacheExe = Join-Path $env:RUNNER_TEMP 'bone-cache-isolation-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\feature_helpers_test.cpp /Fe:"{1}" && "{1}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\twist_math_test.cpp /Fe:"{2}" && "{2}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\visual_options_test.cpp /Fe:"{3}" && "{3}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\anti_aim_options_test.cpp /Fe:"{4}" && "{4}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitchance_math_test.cpp /Fe:"{5}" && "{5}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\network_history_test.cpp /Fe:"{6}" && "{6}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\movement_options_test.cpp /Fe:"{7}" && "{7}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_controls_test.cpp /Fe:"{8}" && "{8}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\chams_rotation_test.cpp /Fe:"{9}" && "{9}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\hitscan_math_test.cpp /Fe:"{10}" && "{10}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\skin_catalog_test.cpp /Fe:"{11}" && "{11}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_options_test.cpp /Fe:"{12}" && "{12}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\multipoint_math_test.cpp /Fe:"{13}" && "{13}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\gk_animation_test.cpp /Fe:"{14}" && "{14}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\resolver_feedback_test.cpp /Fe:"{15}" && "{15}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\animation_reconstruction_test.cpp /Fe:"{16}" && "{16}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\adaptive_resolver_test.cpp /Fe:"{17}" && "{17}" && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\bone_cache_isolation_test.cpp /Fe:"{18}" && "{18}"' -f $vcvars, $testExe, $twistExe, $visualExe, $antiAimExe, $hitchanceExe, $networkExe, $movementExe, $resolverExe, $rotationExe, $hitscanExe, $catalogExe, $gkExe, $multipointExe, $gkAnimationExe, $feedbackExe, $reconstructionExe, $adaptiveExe, $boneCacheExe
+          & cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test menu layout with the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
+          $testExe = Join-Path $env:RUNNER_TEMP 'menu-layout-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\menu_layout_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
+          & cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test movement-start foot yaw with the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
+          $testExe = Join-Path $env:RUNNER_TEMP 'foot-yaw-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\foot_yaw_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
+          & cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test 3D hitmarker matching with the Windows compiler
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if (-not $vs) { throw 'The Visual C++ toolchain was not found.' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
+          $testExe = Join-Path $env:RUNNER_TEMP 'impact-marker-test.exe'
+          $command = 'call "{0}" x86 >nul && cl /nologo /EHsc /std:c++17 /O2 /fp:fast /W4 /WX tests\impact_marker_test.cpp /Fe:"{1}" && "{1}"' -f $vcvars, $testExe
+          & cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fetch and patch the requested source
+        shell: pwsh
+        run: |
+          git -c core.autocrlf=false clone --no-checkout https://github.com/simv0lofficial/supremacy-12.04.2018.git upstream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream -c core.autocrlf=false checkout --detach 05f689fee7aa08d7416b4cc7e3f838aa0869536d
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0001-build-compatibility.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0002-visuals-and-prediction.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0003-moving-twist.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0004-visual-controls-antiaim.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0005-hook-abi-guard.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0006-network-history.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0007-movement-manual.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0008-animation-resolver-chams.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0009-standing-twist-mouse-resolver.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0010-hitboxes-skin-browser.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0011-gk-antiaim-multipoints.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0012-gk-server-feet.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0013-gk-last-moving-capture.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0014-msvc-include-order.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0015-resolver-feedback-antiaim.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0016-enemy-animation-interpolation.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0017-observed-body-update.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0018-family-walk-twist.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0019-prediction-damage.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0020-adaptive-resolver.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0021-interpolated-render-state.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0022-ladder-hitbox-selection.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0023-weapon-spread.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0024-fake-last-lby.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0025-historical-hitbox-cache.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0026-onetap-legacy-antiaim.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0027-local-movement-packet-timing.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0028-player-render-and-aim-points.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0029-fakelag-prediction-consistency.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0030-menu-redesign.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0031-movement-start-foot-yaw.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0032-aimbot-scan-performance.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0033-source-port.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0034-shot-alignment.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0035-materials-mouse-override.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0036-body-aim-preference.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0037-head-miss-fallback.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0038-layer-desync-candidates.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/adaptive_resolver.h" upstream/adaptive_resolver.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/foot_yaw.h" upstream/foot_yaw.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/impact_marker.h" upstream/impact_marker.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/animation_reconstruction.h" upstream/animation_reconstruction.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/resolver_feedback.h" upstream/resolver_feedback.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/gk_options.h" upstream/gk_options.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/multipoint_math.h" upstream/multipoint_math.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/skin_catalog.h" upstream/skin_catalog.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/hitscan_math.h" upstream/hitscan_math.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/resolver_controls.h" upstream/resolver_controls.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/chams_rotation.h" upstream/chams_rotation.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/movement_options.h" upstream/movement_options.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/network_history.h" upstream/network_history.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/hitchance_math.h" upstream/hitchance_math.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/visual_options.h" upstream/visual_options.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/anti_aim_options.h" upstream/anti_aim_options.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/feature_helpers.h" upstream/feature_helpers.h
+          Copy-Item "$env:GITHUB_WORKSPACE/overlay/twist_math.h" upstream/twist_math.h
+
+      - name: Verify project include order
+        shell: pwsh
+        run: |
+          $sources = @(Get-ChildItem upstream -File -Filter '*.cpp')
+          if ($sources.Count -eq 0) { throw 'No C++ source files found.' }
+          foreach ($source in $sources) {
+            $firstInclude = Get-Content $source.FullName | Where-Object { $_ -match '^\s*#\s*include\s*[<"]' } | Select-Object -First 1
+            if ($firstInclude -notmatch '^\s*#\s*include\s*"includes\.h"') {
+              throw "includes.h must be the first include in $($source.Name)."
+            }
+          }
+          $projectHeader = @(Get-Content upstream/includes.h)
+          $firstIncludeIndex = -1
+          $compatibilityIndex = -1
+          for ($i = 0; $i -lt $projectHeader.Count; $i++) {
+            if ($firstIncludeIndex -lt 0 -and $projectHeader[$i] -match '^\s*#\s*include\b') { $firstIncludeIndex = $i }
+            if ($compatibilityIndex -lt 0 -and $projectHeader[$i] -match '^\s*#\s*define\s+_SILENCE_CXX17_OLD_ALLOCATOR_MEMBERS_DEPRECATION_WARNING\b') { $compatibilityIndex = $i }
+          }
+          if ($compatibilityIndex -lt 0 -or $firstIncludeIndex -lt 0 -or $compatibilityIndex -gt $firstIncludeIndex) {
+            throw 'Visual Studio compatibility settings must precede standard headers.'
+          }
+
+      - name: Build with Visual Studio
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild/Current/Bin/MSBuild.exe | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild was not found.' }
+          & $msbuild upstream/supremacy_csgo.sln /m:2 /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0.22621.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload test DLL
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: supremacy-2018-win32-test
+          path: upstream/output/release/*.dll
+          if-no-files-found: error

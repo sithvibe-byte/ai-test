@@ -1,0 +1,170 @@
+diff --git a/lagrecord.h b/lagrecord.h
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "bone_cache_isolation.h"
+ 
+ // pre-declare.
+ class LagRecord;
+@@ -8,7 +9,9 @@
+     BoneArray m_bones[ 128 ];
+     BoneArray* m_bone_pointer{};
+     Player* m_owner{};
+-    int m_bone_count{};
++    int m_bone_count{}, m_readable{}, m_writable{};
++    ulong_t m_counter{};
++    float m_setup_time{};
+     bool m_valid{}, m_bones_valid{};
+     vec3_t m_origin, m_abs_origin, m_mins, m_maxs;
+     ang_t m_abs_ang;
+@@ -19,10 +22,15 @@
+         m_valid = m_bones_valid = false;
+         if ( !player ) return;
+         auto& cache = player->m_BoneCache( );
++        auto& accessor = player->m_BoneAccessor( );
+         m_bone_pointer = cache.m_pCachedBones;
+         m_bone_count = cache.m_CachedBoneCount;
+-        if ( m_bone_pointer && m_bone_count > 0 && m_bone_count <= 128 ) {
++        if ( m_bone_pointer && m_bone_pointer == accessor.m_pBones && m_bone_count > 0 && m_bone_count <= 128 ) {
+             std::memcpy( m_bones, m_bone_pointer, sizeof( BoneArray ) * m_bone_count );
++            m_readable = accessor.m_ReadableBones;
++            m_writable = accessor.m_WritableBones;
++            m_counter = player->m_iMostRecentModelBoneCounter( );
++            m_setup_time = player->m_flLastBoneSetupTime( );
+             m_bones_valid = true;
+         }
+         m_origin = player->m_vecOrigin( );
+@@ -42,8 +50,14 @@
+         if ( player->GetAbsAngles( ) != m_abs_ang ) player->SetAbsAngles( m_abs_ang );
+         if ( player->GetAbsOrigin( ) != m_abs_origin ) player->SetAbsOrigin( m_abs_origin );
+         auto& cache = player->m_BoneCache( );
+-        if ( m_bones_valid && cache.m_pCachedBones == m_bone_pointer && cache.m_CachedBoneCount == m_bone_count )
++        auto& accessor = player->m_BoneAccessor( );
++        if ( m_bones_valid && cache.m_pCachedBones == m_bone_pointer && accessor.m_pBones == m_bone_pointer && cache.m_CachedBoneCount == m_bone_count ) {
+             std::memcpy( cache.m_pCachedBones, m_bones, sizeof( BoneArray ) * m_bone_count );
++            accessor.m_ReadableBones = m_readable;
++            accessor.m_WritableBones = m_writable;
++            player->m_iMostRecentModelBoneCounter( ) = m_counter;
++            player->m_flLastBoneSetupTime( ) = m_setup_time;
++        }
+         else if ( cache.m_pCachedBones && cache.m_CachedBoneCount > 0 )
+             player->InvalidateBoneCache( );
+         m_valid = false;
+@@ -176,16 +190,11 @@
+ 		m_pred_flags    = m_flags;
+ 	}
+ 
+-	// function: writes current record to bone cache.
+-	__forceinline void cache( ) {
+-		memcpy( m_player->m_BoneCache( ).m_pCachedBones, m_bones, sizeof( BoneArray ) * m_player->m_BoneCache( ).m_CachedBoneCount );
+-
+-		m_player->m_vecOrigin( ) = m_pred_origin;
+-		m_player->m_vecMins( )   = m_mins;
+-		m_player->m_vecMaxs( )   = m_maxs;
+-
+-		m_player->SetAbsAngles( m_abs_ang );
+-		m_player->SetAbsOrigin( m_pred_origin );
++	// Install a record only after the engine has made the hitbox cache current.
++	__forceinline bool cache( ) {
++		if ( !g_csgo.m_globals ) return false;
++		return bone_cache_isolation::install_record( m_player, m_setup, m_bones,
++			m_pred_origin, m_mins, m_maxs, m_abs_ang, g_csgo.m_globals->m_curtime, BONE_USED_BY_HITBOX );
+ 	}
+ 
+ 	__forceinline bool dormant( ) {
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -668,8 +668,12 @@
+         m_hitgroup = best.hitgroup;
+ 		m_record = best.record;
+ 
+-		// write data, needed for traces / etc.
+-		m_record->cache( );
++		// Keep hitchance traces on the selected historical record.
++		if ( !m_record->cache( ) ) {
++			m_target = nullptr;
++			m_record = nullptr;
++			return;
++		}
+ 
+ 		// set autostop shit.
+ 		m_stop = !( g_cl.m_buttons & IN_JUMP );
+@@ -977,8 +981,6 @@
+ 
+ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, LagRecord *record ) {
+     if ( !record || !record->m_setup || !m_player || record->m_player != m_player ) return false;
+-    const auto& cache = m_player->m_BoneCache( );
+-    if ( !cache.m_pCachedBones || cache.m_CachedBoneCount < 1 || cache.m_CachedBoneCount > 128 ) return false;
+ 	bool                  done, pen;
+ 	float                 dmg, pendmg;
+ 	HitscanData_t         scan;
+@@ -1001,8 +1003,8 @@
+ 		pen = g_menu.main.aimbot.penetrate.get( );
+ 	}
+ 
+-	// write all data of this record l0l.
+-	record->cache( );
++	// Keep the trace cache in sync with the bones used to choose points.
++	if ( !record->cache( ) ) return false;
+ 
+ 	// iterate hitboxes.
+ 	for ( const auto &it : m_hitboxes ) {
+diff --git a/knifebot.cpp b/knifebot.cpp
+--- a/knifebot.cpp
++++ b/knifebot.cpp
+@@ -19,7 +19,8 @@
+ 		if( g_menu.main.aimbot.lagfix.get( ) && g_lagcomp.StartPrediction( t ) ) {
+ 			LagRecord* front = t->m_records.front( ).get( );
+ 
+-			front->cache( );
++			if ( !front->cache( ) )
++				continue;
+ 
+ 			// trace with front.
+ 			for( const auto& a : m_knife_ang ) {
+@@ -42,7 +43,8 @@
+ 			if( !best )
+ 				continue;
+ 
+-			best->cache( );
++			if ( !best->cache( ) )
++				continue;
+ 
+ 			// trace with best.
+ 			for( const auto& a : m_knife_ang ) {
+@@ -61,7 +63,10 @@
+ 			if( !last || last == best )
+ 				continue;
+ 
+-			last->cache( );
++			if ( !last->cache( ) ) {
++				if ( target.record ) break;
++				continue;
++			}
+ 
+ 			// trace with last.
+ 			for( const auto& a : m_knife_ang ) {
+diff --git a/shots.cpp b/shots.cpp
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -135,14 +135,15 @@
+             target->m_flSpawnTime( ) != shot.m_target_spawn || shot.m_record->m_player != target ) continue;
+         AimPlayer* data = &g_aimbot.m_players[ shot.m_target_index - 1 ];
+         if ( data->m_player != target || data->m_resolver_epoch != shot.m_resolver_epoch ) continue;
+-        auto& cache = target->m_BoneCache( );
+-        if ( !cache.m_pCachedBones || cache.m_CachedBoneCount < 1 || cache.m_CachedBoneCount > 128 ) continue;
+         vec3_t dir = shot.m_impact_pos - shot.m_pos;
+         const float impact_distance = dir.normalize( );
+         if ( !feature_helpers::is_finite( impact_distance ) || impact_distance <= .001f ) continue;
+         BackupRecord backup;
+         backup.store( target );
+-        shot.m_record->cache( );
++        if ( !shot.m_record->cache( ) ) {
++            backup.restore( target );
++            continue;
++        }
+         CGameTrace trace{};
+         g_csgo.m_engine_trace->ClipRayToEntity( Ray( shot.m_pos, shot.m_pos + dir * shot.m_range ),
+             CS_MASK_SHOOT | CONTENTS_HITBOX, target, &trace );

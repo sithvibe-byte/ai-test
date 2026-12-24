@@ -1,0 +1,80 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -1259,9 +1259,17 @@
+ 			g_shots.OnShotFire( m_target, m_damage, m_hitgroup, m_record );
+ 		}
+ 
+-		// norecoil.
+-		if ( g_menu.main.aimbot.norecoil.get( ) )
+-			g_cl.m_cmd->m_view_angles -= g_cl.m_local->m_aimPunchAngle( ) * g_csgo.weapon_recoil_scale->GetFloat( );
++        // Hitchance is tested against m_angle, the intended bullet direction.
++        // Selected targets need the same recoil correction regardless of the
++        // manual-shot option, which remains unchanged for untargeted shots.
++        if ( ( ( m_target && m_record ) || g_menu.main.aimbot.norecoil.get( ) ) &&
++             g_cl.m_local && g_csgo.weapon_recoil_scale ) {
++            const ang_t punch = g_cl.m_local->m_aimPunchAngle( );
++            const float scale = g_csgo.weapon_recoil_scale->GetFloat( );
++            if ( feature_helpers::is_finite( punch.x ) && feature_helpers::is_finite( punch.y ) &&
++                 feature_helpers::is_finite( punch.z ) && feature_helpers::is_finite( scale ) )
++                g_cl.m_cmd->m_view_angles -= punch * scale;
++        }
+ 
+ 		// set that we fired.
+ 		g_cl.m_shot = true;
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -155,10 +155,6 @@
+ 
+ 	int pred = 0;
+ 	float strafe_mod = 1.f;
+-	// Only infer a repeated jump when the last observed update landed.
+-	const bool landed = size > 1 && !( data->m_records[ 1 ]->m_flags & FL_ONGROUND ) &&
+-		( record->m_flags & FL_ONGROUND );
+-
+ 	// start our predicton loop.
+ 	while( true ) {
+ 		// can the player shoot within his lag delta.
+@@ -212,8 +208,8 @@
+ 						record->m_pred_velocity *= ( max / speed );
+ 				}
+ 
+-				// A ground record alone is not evidence of another jump.
+-				record->m_pred_velocity.z = landed ? g_csgo.sv_jump_impulse->GetFloat( ) : 0.f;
++                // Landing alone does not establish that another jump occurred.
++                record->m_pred_velocity.z = 0.f;
+ 			}
+ 
+ 			// we are not on the ground
+@@ -265,11 +261,8 @@
+ 	}
+ 
+     if ( pred > 0 ) {
+-        // Match the original record-building state while preserving the live state.
+-        if ( state ) {
+-            const CCSGOPlayerAnimState& record_state = data->m_resolver_anim_valid ? data->m_resolver_anim_state : backup;
+-            std::memcpy( state, &record_state, sizeof( CCSGOPlayerAnimState ) );
+-        }
++        // Predicted poses and layers were produced by the current predicted
++        // state. Keep it until the matching bone matrices have been built.
+         record->invalidate( );
+         g_bones.setup( data->m_player, nullptr, record );
+     }
+diff --git a/penetration.cpp b/penetration.cpp
+--- a/penetration.cpp
++++ b/penetration.cpp
+@@ -255,10 +255,10 @@
+ 		// TODO; use UTIL_TraceLineIgnoreTwoEntities?
+ 		g_csgo.m_engine_trace->TraceRay( Ray( start, end ), CS_MASK_SHOOT | CONTENTS_HITBOX, (ITraceFilter *)&filter, &trace );
+ 
+-		// check for player hitboxes extending outside their collision bounds.
+-		// if no target is passed we clip the trace to a specific player, otherwise we clip the trace to any player.
++        // Compare the selected player's fraction with the wall trace over the
++        // same ray length. An extended ray makes players behind walls appear closer.
+ 		if( in->m_target )
+-			ClipTraceToPlayer( start, end + ( dir * 40.f ), CS_MASK_SHOOT | CONTENTS_HITBOX, &trace, in->m_target, -60.f );
++			ClipTraceToPlayer( start, end, CS_MASK_SHOOT | CONTENTS_HITBOX, &trace, in->m_target, -60.f );
+ 
+ 		else
+ 			game::UTIL_ClipTraceToPlayers( start, end + ( dir * 40.f ), CS_MASK_SHOOT | CONTENTS_HITBOX, (ITraceFilter *)&filter, &trace, -60.f );

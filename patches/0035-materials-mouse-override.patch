@@ -1,0 +1,464 @@
+diff --git a/chams.h b/chams.h
+--- a/chams.h
++++ b/chams.h
+@@ -1,4 +1,28 @@
+ #pragma once
++
++// Material flags are shared by the engine. Restore them after every cham pass.
++class ScopedChamFlags {
++    IMaterial* m_material;
++    bool m_nearer{}, m_fog{}, m_ignore{}, m_wire{};
++public:
++    ScopedChamFlags( IMaterial* material, bool wire ) : m_material{ material } {
++        if ( !m_material ) return;
++        m_nearer = m_material->GetFlag( MATERIAL_VAR_ZNEARER );
++        m_fog = m_material->GetFlag( MATERIAL_VAR_NOFOG );
++        m_ignore = m_material->GetFlag( MATERIAL_VAR_IGNOREZ );
++        m_wire = m_material->GetFlag( MATERIAL_VAR_WIREFRAME );
++        m_material->SetFlag( MATERIAL_VAR_WIREFRAME, wire );
++    }
++    ~ScopedChamFlags( ) {
++        if ( !m_material ) return;
++        m_material->SetFlag( MATERIAL_VAR_ZNEARER, m_nearer );
++        m_material->SetFlag( MATERIAL_VAR_NOFOG, m_fog );
++        m_material->SetFlag( MATERIAL_VAR_IGNOREZ, m_ignore );
++        m_material->SetFlag( MATERIAL_VAR_WIREFRAME, m_wire );
++    }
++    ScopedChamFlags( const ScopedChamFlags& ) = delete;
++    ScopedChamFlags& operator=( const ScopedChamFlags& ) = delete;
++};
+ 
+ class Chams {
+ public:
+@@ -17,6 +41,8 @@
+ 	void SetColor( Color col, IMaterial* mat = nullptr );
+ 	void SetAlpha( float alpha, IMaterial* mat = nullptr );
+ 	void SetupMaterial( IMaterial* mat, Color col, bool z_flag );
++    IMaterial* MaterialFor( int selection ) const;
++    static bool IsWireframe( int selection );
+ 
+ 	void init( );
+ 
+@@ -35,6 +61,8 @@
+ 	bool m_running;
+ 	IMaterial* debugambientcube;
+ 	IMaterial* debugdrawflat;
++    IMaterial* glow_rim;
++    IMaterial* crystal;
+ };
+ 
+ extern Chams g_chams;
+\ No newline at end of file
+diff --git a/chams.cpp b/chams.cpp
+--- a/chams.cpp
++++ b/chams.cpp
+@@ -72,6 +72,19 @@
+ 	g_csgo.m_studio_render->ForcedMaterialOverride( mat );
+ }
+ 
++IMaterial* Chams::MaterialFor( int selection ) const {
++    switch ( selection ) {
++    case 1: case 4: return debugdrawflat ? debugdrawflat : debugambientcube;
++    case 2: return glow_rim ? glow_rim : debugambientcube;
++    case 3: return crystal ? crystal : debugambientcube;
++    default: return debugambientcube;
++    }
++}
++
++bool Chams::IsWireframe( int selection ) {
++    return selection == 4 || selection == 5;
++}
++
+ void Chams::init( ) {
+ 	// find stupid materials.
+ 	debugambientcube = g_csgo.m_material_system->FindMaterial( XOR( "debug/debugambientcube" ), XOR( "Model textures" ) );
+@@ -79,6 +92,12 @@
+ 
+ 	debugdrawflat = g_csgo.m_material_system->FindMaterial( XOR( "debug/debugdrawflat" ), XOR( "Model textures" ) );
+ 	debugdrawflat->IncrementReferenceCount( );
++
++    // Both materials are present in the March 2018 game archive.
++    glow_rim = g_csgo.m_material_system->FindMaterial( XOR( "dev/glow_armsrace" ), XOR( "Model textures" ) );
++    if ( glow_rim ) glow_rim->IncrementReferenceCount( );
++    crystal = g_csgo.m_material_system->FindMaterial( XOR( "models/inventory_items/trophy_majors/crystal_clear" ), XOR( "Model textures" ) );
++    if ( crystal ) crystal->IncrementReferenceCount( );
+ }
+ 
+ bool Chams::OverridePlayer( int index ) {
+@@ -225,11 +244,18 @@
+ 			SetAlpha( 0.5f );
+ 
+ 		else if( g_menu.main.players.chams_local.get( ) ) {
+-			// override blend.
+-			SetAlpha( g_menu.main.players.chams_local_blend.get( ) / 100.f );
+-
+-			// set material and color.
+-			SetupMaterial( g_menu.main.visual_extras.local_flat.get( ) ? debugdrawflat : debugambientcube, g_menu.main.players.chams_local_col.get( ), false );
++            const int choice = static_cast< int >( g_menu.main.players.chams_local_material.get( ) );
++            const int selection = choice == 0 ? ( g_menu.main.visual_extras.local_flat.get( ) ? 1 : 0 ) : choice - 1;
++            IMaterial* material = MaterialFor( selection );
++            if ( material ) {
++                ScopedChamFlags flags{ material, IsWireframe( selection ) };
++                SetAlpha( g_menu.main.players.chams_local_blend.get( ) / 100.f );
++                SetupMaterial( material, g_menu.main.players.chams_local_col.get( ), false );
++                player->DrawModel( );
++                g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++                m_running = false;
++                return;
++            }
+ 		}
+ 
+ 		// manually draw the model.
+@@ -246,7 +272,10 @@
+ 	}
+ 
+ 	if( enemy && ( g_menu.main.players.chams_enemy.get( 0 ) || g_menu.main.players.chams_enemy.get( 1 ) ) ) {
+-		IMaterial* material = g_menu.main.players.chams_enemy_material.get( ) == 1 ? debugdrawflat : debugambientcube;
++        const int selection = static_cast< int >( g_menu.main.players.chams_enemy_material.get( ) );
++        IMaterial* material = MaterialFor( selection );
++        if ( !material ) { player->DrawModel( ); m_running = false; return; }
++        ScopedChamFlags flags{ material, IsWireframe( selection ) };
+ 		if( g_menu.main.players.chams_enemy.get( 1 ) ) {
+ 			SetAlpha( g_menu.main.players.chams_enemy_blend.get( ) / 100.f );
+ 			SetupMaterial( material, g_menu.main.players.chams_enemy_invis.get( ), true );
+@@ -264,14 +293,18 @@
+ 		player->DrawModel( );
+ 	}
+ 	else if( !enemy && ( g_menu.main.players.chams_friendly.get( 0 ) || g_menu.main.players.chams_friendly.get( 1 ) ) ) {
++        const int selection = static_cast< int >( g_menu.main.players.chams_friendly_material.get( ) );
++        IMaterial* material = MaterialFor( selection );
++        if ( !material ) { player->DrawModel( ); m_running = false; return; }
++        ScopedChamFlags flags{ material, IsWireframe( selection ) };
+ 		if( g_menu.main.players.chams_friendly.get( 1 ) ) {
+ 			SetAlpha( g_menu.main.players.chams_friendly_blend.get( ) / 100.f );
+-			SetupMaterial( debugambientcube, g_menu.main.players.chams_friendly_invis.get( ), true );
++			SetupMaterial( material, g_menu.main.players.chams_friendly_invis.get( ), true );
+ 			player->DrawModel( );
+ 		}
+ 		if( g_menu.main.players.chams_friendly.get( 0 ) ) {
+ 			SetAlpha( g_menu.main.players.chams_friendly_blend.get( ) / 100.f );
+-			SetupMaterial( debugambientcube, g_menu.main.players.chams_friendly_vis.get( ), false );
++			SetupMaterial( material, g_menu.main.players.chams_friendly_vis.get( ), false );
+ 		}
+ 		else {
+ 			g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
+diff --git a/modelrender.cpp b/modelrender.cpp
+--- a/modelrender.cpp
++++ b/modelrender.cpp
+@@ -5,19 +5,22 @@
+ 	IMaterial* material = nullptr;
+ 	float previous_color[ 3 ]{};
+ 	float previous_blend{};
+-	bool old_z_nearer{}, old_no_fog{}, old_ignore_z{};
++	bool old_z_nearer{}, old_no_fog{}, old_ignore_z{}, old_wire{};
+ 
+ 	if( g_cl.m_processing && info.m_model && !g_chams.m_running &&
+ 		g_menu.main.visual_extras.weapon_chams.get( ) &&
+ 		!g_csgo.m_studio_render->m_pForcedMaterial &&
+ 		feature_helpers::is_weapon_view_model( info.m_model->m_name ) ) {
+-		material = g_menu.main.visual_extras.weapon_material.get( ) == 1 ? g_chams.debugdrawflat : g_chams.debugambientcube;
++        const int selection = static_cast< int >( g_menu.main.visual_extras.weapon_material.get( ) );
++        material = g_chams.MaterialFor( selection );
+ 		if( material ) {
+ 			g_csgo.m_render_view->GetColorModulation( previous_color );
+ 			previous_blend = g_csgo.m_render_view->GetBlend( );
+ 			old_z_nearer = material->GetFlag( MATERIAL_VAR_ZNEARER );
+ 			old_no_fog = material->GetFlag( MATERIAL_VAR_NOFOG );
+ 			old_ignore_z = material->GetFlag( MATERIAL_VAR_IGNOREZ );
++            old_wire = material->GetFlag( MATERIAL_VAR_WIREFRAME );
++            material->SetFlag( MATERIAL_VAR_WIREFRAME, g_chams.IsWireframe( selection ) );
+ 			g_chams.SetupMaterial( material, g_menu.main.visual_extras.weapon_color.get( ), false );
+ 			g_chams.SetAlpha( g_menu.main.visual_extras.weapon_blend.get( ) / 100.f );
+ 		}
+@@ -33,6 +36,7 @@
+ 		material->SetFlag( MATERIAL_VAR_ZNEARER, old_z_nearer );
+ 		material->SetFlag( MATERIAL_VAR_NOFOG, old_no_fog );
+ 		material->SetFlag( MATERIAL_VAR_IGNOREZ, old_ignore_z );
++        material->SetFlag( MATERIAL_VAR_WIREFRAME, old_wire );
+ 		g_csgo.m_render_view->SetColorModulation( previous_color );
+ 		g_csgo.m_render_view->SetBlend( previous_blend );
+ 	}
+diff --git a/menu.h b/menu.h
+--- a/menu.h
++++ b/menu.h
+@@ -427,6 +427,8 @@
+ 	Dropdown esp_color_target;
+ 	Dropdown visual_group;
+ 	Dropdown chams_enemy_material;
++	Dropdown chams_friendly_material;
++	Dropdown chams_local_material;
+ 	Checkbox health_gradient;
+ 	Colorpicker name_friendly_color;
+ 	Colorpicker health_enemy_color;
+@@ -572,7 +574,7 @@
+ 		chams_enemy.setup( XOR( "enemy chams" ), XOR( "chams_enemy" ), { XOR( "visible" ), XOR( "invisible" ) } );
+ 		chams_enemy.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy, 1 );
+-		chams_enemy_material.setup( XOR( "material" ), XOR( "chams_enemy_material" ), { XOR( "shaded" ), XOR( "flat" ) } );
++		chams_enemy_material.setup( XOR( "material" ), XOR( "chams_enemy_material" ), { XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );
+ 		chams_enemy_material.AddShowCallback( callbacks::VisualGroup0 );
+ 		RegisterElement( &chams_enemy_material, 1 );
+ 		chams_enemy_vis.setup( XOR( "visible color" ), XOR( "chams_enemy_vis" ), { 150, 200, 60 } );
+@@ -596,6 +598,9 @@
+ 		chams_friendly.setup( XOR( "friendly chams" ), XOR( "chams_friendly" ), { XOR( "visible" ), XOR( "invisible" ) } );
+ 		chams_friendly.AddShowCallback( callbacks::VisualGroup1 );
+ 		RegisterElement( &chams_friendly, 1 );
++		chams_friendly_material.setup( XOR( "material" ), XOR( "chams_friendly_material" ), { XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );
++		chams_friendly_material.AddShowCallback( callbacks::VisualGroup1 );
++		RegisterElement( &chams_friendly_material, 1 );
+ 		chams_friendly_vis.setup( XOR( "visible color" ), XOR( "chams_friendly_vis" ), { 255, 200, 0 } );
+ 		chams_friendly_vis.AddShowCallback( callbacks::VisualGroup1 );
+ 		RegisterElement( &chams_friendly_vis, 1 );
+@@ -608,6 +613,9 @@
+ 		chams_local.setup( XOR( "self chams" ), XOR( "chams_local" ) );
+ 		chams_local.AddShowCallback( callbacks::VisualGroup2 );
+ 		RegisterElement( &chams_local, 1 );
++		chams_local_material.setup( XOR( "material" ), XOR( "chams_local_material" ), { XOR( "legacy" ), XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );
++		chams_local_material.AddShowCallback( callbacks::VisualGroup2 );
++		RegisterElement( &chams_local_material, 1 );
+ 		chams_local_col.setup( XOR( "color" ), XOR( "chams_local_col" ), { 255, 255, 200 } );
+ 		chams_local_col.AddShowCallback( callbacks::VisualGroup2 );
+ 		RegisterElement( &chams_local_col, 1 );
+@@ -2202,7 +2210,7 @@
+   SetTitle( XOR( "visual extras" ) );
+   weapon_chams.setup( XOR( "weapon chams" ), XOR( "weapon_chams" ) );
+   RegisterElement( &weapon_chams );
+-  weapon_material.setup( XOR( "weapon material" ), XOR( "weapon_material" ), { XOR( "shaded" ), XOR( "flat" ) } );
++  weapon_material.setup( XOR( "weapon material" ), XOR( "weapon_material" ), { XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );
+   RegisterElement( &weapon_material );
+   weapon_color.setup( XOR( "weapon color" ), XOR( "weapon_color" ), { 150, 200, 60 } );
+   RegisterElement( &weapon_color );
+@@ -2237,6 +2245,7 @@
+ 		override_mode.setup( XOR( "override mode" ), XOR( "resolver_override_mode" ), { XOR( "hold" ), XOR( "toggle" ) } );
+ 		RegisterElement( &override_mode );
+ 		override_yaw.setup( XOR( "mouse offset magnitude" ), XOR( "resolver_override_yaw" ), 0.f, 180.f, true, 0, 60.f, 1.f, XOR( L" deg" ) );
++		override_yaw.AddShowCallback( callbacks::NeverShow );
+ 		RegisterElement( &override_yaw );
+ 	}
+ };
+diff --git a/resolver.h b/resolver.h
+--- a/resolver.h
++++ b/resolver.h
+@@ -18,10 +18,13 @@
+ 	resolver_controls::key_state m_override_key{};
+ 	bool m_override_active{};
+ 	Player* m_override_target{};
+-	int m_mouse_side{};
++	int m_override_index{};
++	resolver_controls::yaw_drag m_override_yaw{};
+ 	void UpdateOverride( );
+ 	void UpdateMouse( int dx );
++	void DrawOverride( );
+ 	bool ShouldOverride( Player* player ) const;
++    bool MatchesOverride( Player* player, LagRecord* record ) const;
+ 	LagRecord* FindIdealRecord( AimPlayer* data );
+ 	LagRecord* FindLastRecord( AimPlayer* data );
+ 	float GetAwayAngle( LagRecord* record );
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -4,43 +4,96 @@
+ Resolver g_resolver{};;
+ 
+ void Resolver::UpdateMouse( int dx ) {
+-	if( !g_gui.m_open )
+-		m_mouse_side = resolver_controls::mouse_side( dx, m_mouse_side );
++    if ( m_override_active && !g_gui.m_open )
++        m_override_yaw.move( dx );
+ }
+ 
+ bool Resolver::ShouldOverride( Player* player ) const {
+-	return m_override_active && m_mouse_side != 0 && player && player == m_override_target;
++    return m_override_active && m_override_yaw.valid && player && player == m_override_target;
++}
++
++bool Resolver::MatchesOverride( Player* player, LagRecord* record ) const {
++    if ( !ShouldOverride( player ) ) return true;
++    if ( !record || !feature_helpers::is_finite( record->m_eye_angles.y ) ) return false;
++    const float diff = math::NormalizedAngle( record->m_eye_angles.y - m_override_yaw.yaw );
++    return feature_helpers::is_finite( diff ) && std::fabs( diff ) < .01f;
+ }
+ 
+ void Resolver::UpdateOverride( ) {
+-	const int key = g_menu.main.resolver_extra.override_key.get( );
+-	const bool down = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
+-	m_override_active = m_override_key.update( key, static_cast< int >( g_menu.main.resolver_extra.override_mode.get( ) ), down, g_gui.m_open );
+-	m_override_target = nullptr;
+-	if( !m_override_active || !g_csgo.m_engine || !g_csgo.m_entlist || !g_csgo.m_globals ||
+-		!g_cl.m_local || !g_cl.m_local->alive( ) || !g_csgo.m_engine->IsInGame( ) )
+-		return;
+-	ang_t view{};
+-	g_csgo.m_engine->GetViewAngles( view );
+-	vec3_t forward;
+-	math::AngleVectors( view, &forward );
+-	const vec3_t origin = g_cl.m_local->GetShootPosition( );
+-	float best = -2.f;
+-	const int limit = std::min( g_csgo.m_globals->m_max_clients, 64 );
+-	for( int i = 1; i <= limit; ++i ) {
+-		Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
+-		if( !g_aimbot.IsValidTarget( player ) )
+-			continue;
+-		vec3_t delta = player->WorldSpaceCenter( ) - origin;
+-		const float length = delta.normalize( );
+-		if( !feature_helpers::is_finite( length ) || length <= 0.001f )
+-			continue;
+-		const float alignment = forward.dot( delta );
+-		if( resolver_controls::better_alignment( alignment, best ) ) {
+-			best = alignment;
+-			m_override_target = player;
+-		}
+-	}
++    const int key = g_menu.main.resolver_extra.override_key.get( );
++    const bool down = key > 0 && key <= 0xfe && g_input.GetKeyState( key );
++    m_override_active = m_override_key.update( key, static_cast< int >( g_menu.main.resolver_extra.override_mode.get( ) ), down, g_gui.m_open );
++    if ( !m_override_active || !g_csgo.m_engine || !g_csgo.m_entlist || !g_csgo.m_globals ||
++         !g_cl.m_local || !g_cl.m_local->alive( ) || !g_csgo.m_engine->IsInGame( ) ) {
++        m_override_target = nullptr;
++        m_override_index = 0;
++        m_override_yaw.reset( );
++        return;
++    }
++    // Lock the selected enemy while dragging so looking away cannot redirect it.
++    if ( m_override_index >= 1 && m_override_index <= std::min( g_csgo.m_globals->m_max_clients, 64 ) ) {
++        Player* selected = g_csgo.m_entlist->GetClientEntity< Player* >( m_override_index );
++        if ( selected && selected == m_override_target && g_aimbot.IsValidTarget( selected ) )
++            return;
++    }
++    m_override_target = nullptr;
++    m_override_index = 0;
++    m_override_yaw.reset( );
++    ang_t view{};
++    g_csgo.m_engine->GetViewAngles( view );
++    vec3_t forward;
++    math::AngleVectors( view, &forward );
++    const vec3_t origin = g_cl.m_local->GetShootPosition( );
++    float best = -2.f;
++    const int limit = std::min( g_csgo.m_globals->m_max_clients, 64 );
++    for ( int i = 1; i <= limit; ++i ) {
++        Player* player = g_csgo.m_entlist->GetClientEntity< Player* >( i );
++        if ( !g_aimbot.IsValidTarget( player ) ) continue;
++        vec3_t delta = player->WorldSpaceCenter( ) - origin;
++        const float length = delta.normalize( );
++        if ( !feature_helpers::is_finite( length ) || length <= 0.001f ) continue;
++        const float alignment = forward.dot( delta );
++        if ( resolver_controls::better_alignment( alignment, best ) ) {
++            best = alignment;
++            m_override_target = player;
++            m_override_index = i;
++        }
++    }
++    if ( m_override_target ) {
++        const float body = m_override_target->m_flLowerBodyYawTarget( );
++        const float eye = m_override_target->m_angEyeAngles( ).y;
++        if ( !m_override_yaw.begin( feature_helpers::is_finite( body ) ? body : eye ) ) {
++            m_override_target = nullptr;
++            m_override_index = 0;
++        }
++    }
++}
++
++void Resolver::DrawOverride( ) {
++    if ( !ShouldOverride( m_override_target ) || !g_cl.m_processing || !g_csgo.m_entlist ||
++         m_override_index < 1 || m_override_index > 64 ||
++         g_csgo.m_entlist->GetClientEntity< Player* >( m_override_index ) != m_override_target ||
++         !g_aimbot.IsValidTarget( m_override_target ) ) return;
++    const vec3_t start = m_override_target->WorldSpaceCenter( );
++    if ( !feature_helpers::is_finite( start.x ) || !feature_helpers::is_finite( start.y ) ||
++         !feature_helpers::is_finite( start.z ) ) return;
++    const float yaw = math::deg_to_rad( m_override_yaw.yaw );
++    const vec3_t tip = start + vec3_t{ std::cos( yaw ) * 42.f, std::sin( yaw ) * 42.f, 0.f };
++    const float left = yaw + math::deg_to_rad( 150.f );
++    const float right = yaw - math::deg_to_rad( 150.f );
++    const vec3_t wing_left = tip + vec3_t{ std::cos( left ) * 10.f, std::sin( left ) * 10.f, 0.f };
++    const vec3_t wing_right = tip + vec3_t{ std::cos( right ) * 10.f, std::sin( right ) * 10.f, 0.f };
++    vec2_t a, b, c, d;
++    if ( !render::WorldToScreen( start, a ) || !render::WorldToScreen( tip, b ) ||
++         !render::WorldToScreen( wing_left, c ) || !render::WorldToScreen( wing_right, d ) ) return;
++    if ( !feature_helpers::is_finite( a.x ) || !feature_helpers::is_finite( a.y ) ||
++         !feature_helpers::is_finite( b.x ) || !feature_helpers::is_finite( b.y ) ||
++         !feature_helpers::is_finite( c.x ) || !feature_helpers::is_finite( c.y ) ||
++         !feature_helpers::is_finite( d.x ) || !feature_helpers::is_finite( d.y ) ) return;
++    const Color color{ 255, 205, 65, 255 };
++    render::line( a, b, color );
++    render::line( b, c, color );
++    render::line( b, d, color );
+ }
+ 
+ LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
+@@ -65,6 +118,11 @@
+         if( !first_valid )
+             first_valid = current;
+ 
++        // A manual override must use freshly reconstructed bones, not an older
++        // preferred record that was resolved at a different angle.
++        if ( ShouldOverride( data->m_player ) ) {
++            return MatchesOverride( data->m_player, current ) ? current : nullptr;
++        }
+         // A shot with one or fewer choked ticks preserves the networked firing angle.
+         if ( it->m_shot && it->m_lag >= 0 && it->m_lag <= 1 )
+             return current;
+@@ -78,6 +136,7 @@
+ }
+ 
+ LagRecord* Resolver::FindLastRecord( AimPlayer* data ) {
++    if ( data && ShouldOverride( data->m_player ) ) return nullptr;
+     LagRecord* last = nullptr;
+     // Do not select a record from before the player left the PVS.
+     for ( const auto& entry : data->m_records ) {
+@@ -285,9 +344,8 @@
+         record->m_mode = Modes::RESOLVE_SHOT;
+         record->m_resolver_hypothesis = record->m_resolver_context = -1;
+     }
+-    if ( ShouldOverride( player ) && feature_helpers::is_finite( record->m_body ) && std::fabs( record->m_body ) <= 720.f ) {
+-        const float amount = std::fabs( anti_aim_options::custom_offset( g_menu.main.resolver_extra.override_yaw.get( ) ) );
+-        record->m_eye_angles.y = record->m_body + static_cast< float >( m_mouse_side ) * amount;
++    if ( ShouldOverride( player ) ) {
++        record->m_eye_angles.y = m_override_yaw.yaw;
+         record->m_resolver_hypothesis = record->m_resolver_context = -1;
+     }
+     math::NormalizeAngle( record->m_eye_angles.y );
+diff --git a/client.cpp b/client.cpp
+--- a/client.cpp
++++ b/client.cpp
+@@ -70,6 +70,7 @@
+ 	g_csgo.m_engine->GetScreenSize( m_width, m_height );
+ 
+ 	// render stuff.
++	g_resolver.DrawOverride( );
+ 	g_movement.DrawPeekMarker( );
+ 	g_hvh.DrawManual( );
+ 	g_visuals.think( );
+@@ -81,7 +82,8 @@
+ 
+ 	// menu goes last.
+ 	g_gui.think( );
+-	g_resolver.UpdateOverride( );
++    // GUI::think refreshes key states and menu visibility.
++    g_resolver.UpdateOverride( );
+ }
+ 
+ void Client::OnMapload( ) {
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -30,6 +30,9 @@
+ 	LagRecord* source = data->m_records[ 0 ].get( );
+ 	data->m_predicted_record = *source;
+ 	LagRecord* record = &data->m_predicted_record;
++
++    // Wait for bones rebuilt with the selected manual angle before predicting.
++    if ( !g_resolver.MatchesOverride( data->m_player, record ) ) return nullptr;
+ 
+ 	// reset all prediction related variables.
+ 	// this has been a recurring problem in all my hacks lmfao.
+@@ -434,8 +437,8 @@
+ 
+ 	bool fake = g_menu.main.aimbot.correct.get( );
+ 
+-	// rerun the resolver since we edited the origin.
+-	if( fake )
++	// A manual override also applies to reconstructed predicted records.
++	if( fake || g_resolver.ShouldOverride( player ) )
+ 		g_resolver.ResolveAngles( player, record );
+ 
+ 	// update animations.

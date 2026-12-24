@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Check that the new navigation preserves the menu's serialized controls."""
+from pathlib import Path
+import re
+import sys
+
+if len(sys.argv) != 3:
+    raise SystemExit('Usage: python3 tests/menu_contract_test.py <previous-menu.h> <new-menu.h>')
+previous = Path(sys.argv[1]).read_bytes()
+current = Path(sys.argv[2]).read_bytes()
+nav = re.findall(rb'\n\t\t([A-Za-z_]+)\.SetNavigation\( ([0-5]), "([^"]+)" \);', current)
+registered = re.findall(rb'RegisterTab\( &([A-Za-z_]+) \);', previous)
+assert len(nav) == len(registered) and registered
+assert set(name for name, _, _ in nav) == set(registered)
+assert set(int(category) for _, category, _ in nav) == set(range(6))
+current = re.sub(rb'\n\t\t[A-Za-z_]+\.SetNavigation\( [0-5], "[^"]+" \);', b'', current)
+# New controls are additive; remove their exact declarations and registrations
+# before checking that every previous serialized control remains unchanged.
+additions = (
+    b'\tSlider        body_preference;\n',
+    b'\t\tbody_preference.setup( XOR( "body aim preference" ), XOR( "body_aim_preference" ), 0.f, 100.f, true, 0, 0.f, 1.f, XOR( L"%" ) );\n\t\tRegisterElement( &body_preference, 1 );\n\n',
+    b'\tCheckbox avoid_lastmove;\n\tSlider min_amount;\n\tCheckbox flick_twice;\n',
+    b'\n        avoid_lastmove.setup( XOR( "avoid last move" ), XOR( "avoid_lastmove" ) );\n        avoid_lastmove.AddShowCallback( callbacks::IsAntiAimModeStand );\n        RegisterElement( &avoid_lastmove );\n        min_amount.setup( XOR( "avoid amount" ), XOR( "min_amount" ), 36.f, 60.f, false, 0, 36.f, 1.f );\n        min_amount.AddShowCallback( callbacks::IsAntiAimModeStand );\n        RegisterElement( &min_amount );\n        flick_twice.setup( XOR( "flick twice" ), XOR( "flick_twice" ) );\n        flick_twice.AddShowCallback( callbacks::IsAntiAimModeStand );\n        RegisterElement( &flick_twice );\n',
+    b'    Checkbox      history_skeleton;\n',
+    b'    Checkbox      projectile_glow;\n    Colorpicker   projectile_glow_color;\n    Slider        projectile_glow_blend;\n',
+    b'\n        history_skeleton.setup( XOR( "history skeleton" ), XOR( "history_skeleton" ) );\n        RegisterElement( &history_skeleton );\n',
+    b'\n        projectile_glow.setup( XOR( "projectile glow" ), XOR( "projectile_glow" ) );\n        projectile_glow.AddShowCallback( callbacks::VisualGroup3 );\n        RegisterElement( &projectile_glow, 1 );\n        projectile_glow_color.setup( XOR( "projectile color" ), XOR( "projectile_glow_color" ), { 150, 200, 60 } );\n        projectile_glow_color.AddShowCallback( callbacks::VisualGroup3 );\n        RegisterElement( &projectile_glow_color, 1 );\n        projectile_glow_blend.setup( XOR( "projectile opacity" ), XOR( "projectile_glow_blend" ), 10.f, 100.f, true, 0, 60.f, 1.f, XOR( L"%" ) );\n        projectile_glow_blend.AddShowCallback( callbacks::VisualGroup3 );\n        RegisterElement( &projectile_glow_blend, 1 );\n',
+    b'    Checkbox hitmarker3d;\n',
+    b'        hitmarker3d.setup( XOR( "3d hitmarker" ), XOR( "hitmarker3d" ) );\n        RegisterElement( &hitmarker3d, 1 );\n',
+)
+for block in additions:
+    assert current.count(block) == 1, 'Expected additive control block missing or duplicated'
+    current = current.replace(block, b'', 1)
+# New material choices retain their original first two values and config IDs.
+# The legacy resolver offset remains serialized but is intentionally hidden.
+materials = b'{ XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) }'
+assert current.count(materials) == 3
+current = current.replace(materials, b'{ XOR( "shaded" ), XOR( "flat" ) }')
+current = current.replace(b'\tDropdown chams_friendly_material;\n\tDropdown chams_local_material;\n', b'', 1)
+extra = (
+    b'\t\tchams_friendly_material.setup( XOR( "material" ), XOR( "chams_friendly_material" ), { XOR( "shaded" ), XOR( "flat" ) } );\n\t\tchams_friendly_material.AddShowCallback( callbacks::VisualGroup1 );\n\t\tRegisterElement( &chams_friendly_material, 1 );\n',
+    b'\t\tchams_local_material.setup( XOR( "material" ), XOR( "chams_local_material" ), { XOR( "legacy" ), XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );\n\t\tchams_local_material.AddShowCallback( callbacks::VisualGroup2 );\n\t\tRegisterElement( &chams_local_material, 1 );\n',
+    b'\t\toverride_yaw.AddShowCallback( callbacks::NeverShow );\n',
+)
+for block in extra:
+    assert current.count(block) == 1, 'Expected material or legacy override control missing or duplicated'
+    current = current.replace(block, b'', 1)
+current = current.replace(b'SetPosition( 20, 20 );\n\t\tSetSize( 760, 560 );',
+                          b'SetPosition( 50, 50 );\n\t\tSetSize( 630, 500 );')
+assert current == previous, 'Menu controls, config identifiers, or callbacks changed'
+print(f'all {len(registered)} tabs and original menu control/config definitions preserved')
