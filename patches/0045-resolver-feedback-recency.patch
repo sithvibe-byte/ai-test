@@ -1,0 +1,89 @@
+diff --git a/lagrecord.h b/lagrecord.h
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -109,6 +109,7 @@
+ 	// resolver stuff.
+     float m_network_yaw{};
+     int m_resolver_hypothesis{ -1 }, m_resolver_context{ -1 };
++    std::uint32_t m_resolver_feedback_revision{};
+     bool m_resolver_body_update{};
+     std::array< float, 8 > m_start_feet_yaw{};
+     int m_start_feet_count{};
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -97,13 +97,14 @@
+ }
+ 
+ LagRecord* Resolver::FindIdealRecord( AimPlayer* data ) {
+-    LagRecord *first_valid, *preferred, *current;
++    LagRecord *first_valid, *preferred, *current, *missed_fallback;
+ 
+ 	if( data->m_records.empty( ) )
+ 		return nullptr;
+ 
+     first_valid = nullptr;
+     preferred = nullptr;
++    missed_fallback = nullptr;
+ 
+     // iterate records.
+ 	for( const auto &it : data->m_records ) {
+@@ -114,25 +115,30 @@
+         // get current record.
+         current = it.get( );
+ 
+-        // first record that was valid, store it for later.
+-        if( !first_valid )
+-            first_valid = current;
+-
+         // A manual override must use freshly reconstructed bones, not an older
+         // preferred record that was resolved at a different angle.
+         if ( ShouldOverride( data->m_player ) ) {
+             return MatchesOverride( data->m_player, current ) ? current : nullptr;
+         }
+-        // A shot with one or fewer choked ticks preserves the networked firing angle.
+-        if ( it->m_shot && it->m_lag >= 0 && it->m_lag <= 1 )
++        // A short-lag firing record remains the strongest direct observation.
++        if ( current->m_shot && current->m_lag >= 0 && current->m_lag <= 1 )
+             return current;
++        // Prefer a fresh record when an older, similarly resolved pose has
++        // already produced a resolver-attributed miss. Keep a last resort.
++        if ( data->m_resolver_state.missed_record( current->m_sim_time, current->m_resolver_context,
++             current->m_resolver_hypothesis, current->m_eye_angles.y, current->m_body, current->m_network_yaw,
++             current->m_resolver_feedback_revision ) ) {
++            if ( !missed_fallback ) missed_fallback = current;
++            continue;
++        }
++        if ( !first_valid ) first_valid = current;
+         // Only an observed body update is preferred over a newer valid record.
+         if ( !preferred && it->m_mode == Modes::RESOLVE_BODY )
+             preferred = current;
+ 	}
+ 
+ 	// none found above, return the first valid record if possible.
+-	return preferred ? preferred : first_valid;
++    return preferred ? preferred : first_valid ? first_valid : missed_fallback;
+ }
+ 
+ LagRecord* Resolver::FindLastRecord( AimPlayer* data ) {
+@@ -142,7 +148,11 @@
+     for ( const auto& entry : data->m_records ) {
+         LagRecord* current = entry.get( );
+         if ( current->dormant( ) ) break;
+-        if ( current->m_setup && current->valid( ) && !current->immune( ) ) last = current;
++        if ( current->m_setup && current->valid( ) && !current->immune( ) &&
++             ( ( current->m_shot && current->m_lag >= 0 && current->m_lag <= 1 ) ||
++               !data->m_resolver_state.missed_record( current->m_sim_time, current->m_resolver_context,
++                   current->m_resolver_hypothesis, current->m_eye_angles.y, current->m_body, current->m_network_yaw,
++                   current->m_resolver_feedback_revision ) ) ) last = current;
+     }
+     return last;
+ }
+@@ -397,6 +407,7 @@
+             adaptive_resolver::model_twist( sample, input );
+         }
+     }
++    record->m_resolver_feedback_revision = state.feedback_revision;
+     const auto result = state.choose( sample, record->m_resolver_body_update );
+     record->m_resolver_hypothesis = record->m_resolver_context = -1;
+     if ( result.valid ) {

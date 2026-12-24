@@ -180,4 +180,56 @@ int main( ) {
     assert( player.choose( s, false ).candidate == body ); // late hurt replaces the same miss
     s.time = 19.f; player.observe( s );
     assert( player.delta_count == 1 ); // reversed time invalidates the pattern
+
+    // Old successes cannot pin a yaw after a target's pose changes.
+    player.clear( );
+    sample changing{ 100.f, 70.f, 0.f, 0.f, 0.f, 0.f, true, false, false };
+    for ( std::uint32_t ticket = 1; ticket <= 10; ++ticket )
+        player.add_feedback( ticket, standing, body, 0.f, 0.f, 70.f, 100.f, true );
+    player.add_feedback( 11, standing, body, 0.f, 0.f, 70.f, 100.f, false );
+    assert( player.choose( changing, false ).candidate == body ); // one possible false miss
+    player.add_feedback( 12, standing, body, 0.f, 0.f, 70.f, 100.f, false );
+    assert( distance( player.choose( changing, false ).yaw, 0.f ) > 12.f );
+    assert( player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, 0u ) );
+    assert( player.missed_record( 99.9f, standing, network, 0.f, 0.f, 70.f, 0u ) );
+    assert( player.missed_record( 100.1f, standing, body, 0.f, 0.f, 70.f, 0u ) );
+    assert( !player.missed_record( 100.1f, standing, body, 0.f, 0.f, 70.f, player.feedback_revision ) );
+    assert( !player.missed_record( 100.f, standing, body, 20.f, 0.f, 70.f, 0u ) );
+    assert( !player.missed_record( 100.f, standing, body, 0.f, 30.f, 70.f, 0u ) );
+    assert( !player.missed_record( 100.f, standing, -1, 0.f, 0.f, 70.f, 0u ) );
+    player.add_feedback( 12, standing, body, 0.f, 0.f, 70.f, 100.f, true );
+    assert( !player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, 0u ) );
+    assert( player.choose( changing, false ).candidate == body ); // late hurt replaces that miss
+    player.clear( );
+
+    // Late events are ordered by shot ticket, including wraparound, not arrival time.
+    player.add_feedback( 0xfffffffeu, standing, body, 0.f, 0.f, 70.f, 100.f, true );
+    player.add_feedback( 0xffffffffu, standing, body, 0.f, 0.f, 70.f, 100.f, true );
+    player.add_feedback( 1u, standing, body, 0.f, 0.f, 70.f, 100.f, false );
+    player.add_feedback( 2u, standing, body, 0.f, 0.f, 70.f, 100.f, false );
+    player.add_feedback( 0xfffffffeu, standing, body, 0.f, 0.f, 70.f, 100.f, true );
+    assert( distance( player.choose( changing, false ).yaw, 0.f ) > 12.f );
+    assert( player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, 0u ) );
+    player.remove_feedback( 2u );
+    assert( player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, 0u ) );
+    player.remove_feedback( 1u );
+    assert( !player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, 0u ) );
+
+    // A late result for an older shot must not outweigh a newer confirmed hit.
+    player.clear( );
+    player.add_feedback( 10, standing, body, 0.f, 0.f, 70.f, 100.f, true );
+    const auto built_after_hit = player.feedback_revision;
+    player.add_feedback( 9, standing, body, 0.f, 0.f, 70.f, 100.f, false );
+    assert( !player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, built_after_hit ) );
+    player.add_feedback( 11, standing, body, 0.f, 0.f, 70.f, 100.f, false );
+    assert( player.missed_record( 100.f, standing, body, 0.f, 0.f, 70.f, built_after_hit ) );
+
+    // Do not carry a miss over to the opposite observed alternating phase.
+    player.clear( );
+    sample alternating{ 120.f, 60.f, 0.f, 0.f, 0.f, 0.f, true, false, false };
+    for ( int i=0; i<4; ++i ) { alternating.time=120.f+i*.05f; alternating.eye=i%2?-60.f:60.f; player.observe( alternating ); }
+    assert( player.alternates( ) );
+    player.add_feedback( 21, standing, body, 0.f, 0.f, -60.f, 120.15f, false );
+    assert( player.missed_record( 120.15f, standing, body, 0.f, 0.f, -60.f, 0u ) );
+    assert( !player.missed_record( 120.15f, standing, body, 0.f, 0.f, 60.f, 0u ) );
 }

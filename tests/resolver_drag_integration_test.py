@@ -20,12 +20,13 @@ pre = r'''
 #include <memory>
 #include <vector>
 #include "resolver_controls.h"
+#include "adaptive_resolver.h"
 struct vec2_t { float x{}, y{}; };
 struct vec3_t { float x{}, y{}, z{}; vec3_t operator-(vec3_t b) const{return{x-b.x,y-b.y,z-b.z};}vec3_t operator+(vec3_t b) const{return{x+b.x,y+b.y,z+b.z};}float normalize(){float d=std::sqrt(x*x+y*y+z*z);if(d){x/=d;y/=d;z/=d;}return d;}float dot(vec3_t b){return x*b.x+y*b.y+z*b.z;} };
 struct ang_t {float x{},y{},z{};};
 struct Player {bool valid{true};vec3_t center{};float body{};ang_t eye{};bool alive(){return valid;}vec3_t WorldSpaceCenter(){return center;}vec3_t GetShootPosition(){return{};}float& m_flLowerBodyYawTarget(){return body;}ang_t& m_angEyeAngles(){return eye;}};
-struct LagRecord {bool asleep{},immune_value{},valid_value{true},m_setup{true},m_shot{};int m_lag{},m_mode{};ang_t m_eye_angles{};bool dormant(){return asleep;}bool immune(){return immune_value;}bool valid(){return valid_value;}};
-struct AimPlayer {Player* m_player{};std::deque<std::shared_ptr<LagRecord>> m_records;};
+struct LagRecord {bool asleep{},immune_value{},valid_value{true},m_setup{true},m_shot{};int m_lag{},m_mode{},m_resolver_hypothesis{-1},m_resolver_context{-1};std::uint32_t m_resolver_feedback_revision{};float m_sim_time{},m_body{},m_network_yaw{};ang_t m_eye_angles{};bool dormant(){return asleep;}bool immune(){return immune_value;}bool valid(){return valid_value;}};
+struct AimPlayer {Player* m_player{};std::deque<std::shared_ptr<LagRecord>> m_records;adaptive_resolver::state m_resolver_state;};
 struct GUI {bool m_open{};} g_gui;
 struct Config {int value{};int get(){return value;}};
 struct Menu {struct {struct {Config override_key,override_mode;} resolver_extra;} main;} g_menu;
@@ -55,6 +56,27 @@ int main(){
  first.valid=false;r.UpdateOverride();assert(r.ShouldOverride(&second)&&r.m_override_yaw.yaw==90);
  g_input.down=false;r.UpdateOverride();assert(!r.m_override_active&&!r.m_override_yaw.valid);r.UpdateMouse(20);assert(!r.m_override_yaw.valid);
  data.m_player=&first;newest->m_eye_angles.y=30;assert(r.FindIdealRecord(&data)==newest.get()&&r.FindLastRecord(&data)==older.get());
+ // An older body-update snapshot normally outranks the newest record.
+ newest->m_sim_time=10.1f;newest->m_eye_angles.y=30.f;older->m_sim_time=10.f;older->m_mode=Modes::RESOLVE_BODY;older->m_resolver_hypothesis=adaptive_resolver::body;older->m_resolver_context=adaptive_resolver::standing;older->m_eye_angles.y=10.f;older->m_body=10.f;older->m_network_yaw=50.f;
+ auto oldest=std::make_shared<LagRecord>(*older);oldest->m_sim_time=9.95f;data.m_records={newest,older,oldest};
+ assert(r.FindIdealRecord(&data)==older.get());
+ data.m_resolver_state.add_feedback(5,adaptive_resolver::standing,adaptive_resolver::body,10.f,10.f,50.f,10.f,false);
+ assert(r.FindIdealRecord(&data)==newest.get()&&r.FindLastRecord(&data)==newest.get());
+ // A record with a later simulation time can still predate feedback processing.
+ newest->m_eye_angles.y=10.f;newest->m_body=10.f;newest->m_network_yaw=50.f;newest->m_resolver_context=adaptive_resolver::standing;newest->m_resolver_hypothesis=adaptive_resolver::body;
+ assert(r.FindIdealRecord(&data)==newest.get()&&r.FindLastRecord(&data)==nullptr);
+ newest->m_resolver_feedback_revision=data.m_resolver_state.feedback_revision;assert(r.FindIdealRecord(&data)==newest.get()&&r.FindLastRecord(&data)==newest.get());
+ newest->m_resolver_hypothesis=-1;newest->m_eye_angles.y=30.f;
+ older->m_shot=true;older->m_lag=1;assert(r.FindIdealRecord(&data)==older.get()&&r.FindLastRecord(&data)==older.get());older->m_shot=false;
+ data.m_resolver_state.add_feedback(5,adaptive_resolver::standing,adaptive_resolver::body,10.f,10.f,50.f,10.f,true);
+ assert(r.FindIdealRecord(&data)==older.get()&&r.FindLastRecord(&data)==oldest.get());
+ data.m_resolver_state.add_feedback(6,adaptive_resolver::standing,adaptive_resolver::body,10.f,10.f,50.f,10.f,false);
+ data.m_records={older};assert(r.FindIdealRecord(&data)==older.get()&&r.FindLastRecord(&data)==nullptr);
+ // A reliable short-lag shot and a manual override retain their existing priority.
+ data.m_records={newest,older};newest->m_shot=true;newest->m_lag=1;assert(r.FindIdealRecord(&data)==newest.get());newest->m_shot=false;
+ r.m_override_active=true;r.m_override_target=&first;r.m_override_yaw.begin(10.f);newest->m_eye_angles.y=10.f;newest->m_body=10.f;newest->m_network_yaw=50.f;newest->m_resolver_context=adaptive_resolver::standing;newest->m_resolver_hypothesis=adaptive_resolver::body;
+ data.m_resolver_state.add_feedback(7,adaptive_resolver::standing,adaptive_resolver::body,10.f,10.f,50.f,10.1f,false);
+ assert(r.FindIdealRecord(&data)==newest.get()&&r.FindLastRecord(&data)==nullptr);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='csgo-resolver-drag-') as tmp:

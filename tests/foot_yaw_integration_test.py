@@ -30,6 +30,7 @@ struct LagRecord {
  float m_sim_time{1},m_pred_time{1},m_anim_time{1},m_network_yaw{20},m_body{},m_away{};
  vec3_t m_origin{},m_pred_origin{},m_velocity{},m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
  std::array<float,8> m_start_feet_yaw{};int m_start_feet_count{},m_resolver_hypothesis{},m_resolver_context{},m_mode{};unsigned m_start_feet_mask{};
+ std::uint32_t m_resolver_feedback_revision{};
 };
 struct AimPlayer{Player* m_player{};std::deque<std::shared_ptr<LagRecord>>m_records;adaptive_resolver::state m_resolver_state{};float m_body_update{};int m_body_index{};};
 struct Aimbot{AimPlayer m_players[64];}g_aimbot;
@@ -66,7 +67,7 @@ int main(){
  resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis==adaptive_resolver::layer_side);
  const float selected=current->m_eye_angles.y;
  data.m_resolver_state.add_feedback(33,current->m_resolver_context,current->m_resolver_hypothesis,selected,current->m_body,current->m_network_yaw,current->m_sim_time,false);
- resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis!=adaptive_resolver::layer_side);
+ resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis!=adaptive_resolver::layer_side&&current->m_resolver_feedback_revision==data.m_resolver_state.feedback_revision);
  data.m_resolver_state.clear();previous->m_dormant=true;resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis!=adaptive_resolver::layer_side);
  previous->m_dormant=false;current->m_shot=true;current->m_lag=1;resolver.ResolveAngles(&player,current.get());assert(current->m_mode==Modes::RESOLVE_SHOT&&current->m_eye_angles.y==20.f);
  resolver.overridden=true;resolver.ResolveAngles(&player,current.get());assert(current->m_eye_angles.y==30.f&&current->m_resolver_hypothesis==-1);

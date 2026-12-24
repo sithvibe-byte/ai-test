@@ -20,6 +20,10 @@ inline float angle( float value ) {
     return value;
 }
 inline float distance( float a, float b ) { return std::fabs( angle( a - b ) ); }
+// Shot tickets wrap, skip zero, and are compared only within the small history.
+inline bool newer_ticket( std::uint32_t a, std::uint32_t b ) {
+    return a != b && a - b < 0x80000000u;
+}
 
 // Only the snippet's unambiguous lean branch is available without simulated layers.
 struct layer_input {
@@ -64,8 +68,8 @@ struct sample {
     float position_x{}, position_y{}, position_z{};
 };
 struct feedback {
-    std::uint32_t ticket{};
-    float time{}, relative_yaw{}, network_relative{};
+    std::uint32_t ticket{}, revision{};
+    float time{}, relative_yaw{}, network_relative{}, body_yaw{};
     int movement{}, candidate{};
     bool hit{};
 };
@@ -114,6 +118,7 @@ struct state {
     int delta_count{}, next_feedback{};
     float moving_offsets[ 4 ]{}, moving_times[ 4 ]{};
     int moving_count{};
+    std::uint32_t feedback_revision{};
     feedback events[ feedback_capacity ]{};
 
     void clear( ) { *this = state{}; }
@@ -187,12 +192,30 @@ struct state {
             !feature_helpers::is_finite( time ) || std::fabs( yaw ) > 720.f || std::fabs( body_yaw ) > 720.f ||
             std::fabs( network_yaw ) > 720.f || time < 0.f ) return;
         for ( auto& event : events ) if ( event.ticket == ticket ) { event = {}; break; }
-        events[ next_feedback ] = { ticket, time, angle( yaw - body_yaw ), angle( network_yaw - body_yaw ), movement, candidate, hit };
+        if ( ++feedback_revision == 0 ) ++feedback_revision;
+        events[ next_feedback ] = { ticket, feedback_revision, time, angle( yaw - body_yaw ), angle( network_yaw - body_yaw ), angle( body_yaw ), movement, candidate, hit };
         next_feedback = ( next_feedback + 1 ) % feedback_capacity;
     }
     void remove_feedback( std::uint32_t ticket ) {
         if ( !ticket ) return;
         for ( auto& event : events ) if ( event.ticket == ticket ) { event = {}; return; }
+    }
+
+    // Records reconstructed before this feedback can retain a now-disfavored pose.
+    bool missed_record( float time, int movement, int candidate, float yaw, float body_yaw, float network_yaw, std::uint32_t revision ) const {
+        if ( !feature_helpers::is_finite( time ) || !feature_helpers::is_finite( yaw ) ||
+             !feature_helpers::is_finite( body_yaw ) || !feature_helpers::is_finite( network_yaw ) ||
+             time < 0.f || std::fabs( yaw ) > 720.f || std::fabs( body_yaw ) > 720.f || std::fabs( network_yaw ) > 720.f ||
+             movement < 0 || movement >= context_count || candidate < 0 || candidate >= hypothesis_count ) return false;
+        const float network_relative = angle( network_yaw - body_yaw );
+        const feedback* latest = nullptr;
+        for ( const auto& event : events ) {
+            if ( !event.ticket || std::fabs( event.time - time ) > .5f || event.movement != movement ||
+                 distance( body_yaw, event.body_yaw ) > 12.f || distance( yaw, event.body_yaw + event.relative_yaw ) > 12.f ||
+                 ( alternates( ) && delta_contexts[ 0 ] == movement && distance( network_relative, event.network_relative ) > 20.f ) ) continue;
+            if ( !latest || newer_ticket( event.ticket, latest->ticket ) ) latest = &event;
+        }
+        return latest && newer_ticket( latest->revision, revision ) && !latest->hit;
     }
 
     decision choose( const sample& s, bool observed_body_change ) const {
@@ -249,14 +272,28 @@ struct state {
             if ( i == twist_moving ) score = 2.9f;
             if ( out.alternating && i == mirror ) score += .5f;
             if ( movement == airborne && ( i == velocity_left || i == velocity_right ) ) score += .5f;
+            // Keep the latest relevant outcomes for this yaw. Older hits must not
+            // outweigh an indefinitely long run of newer misses (and vice versa).
+            const feedback* recent[ 3 ]{};
             for ( const auto& event : events ) {
                 if ( !event.ticket || event.movement != movement || s.time < event.time || s.time - event.time > 5.f ) continue;
                 // Keep opposite phases of an observed alternating pattern separate.
                 if ( out.alternating && distance( event.network_relative, angle( s.eye - s.body_yaw ) ) > 20.f ) continue;
                 const float diff = distance( relative, event.relative_yaw );
+                if ( diff > 12.f && i != event.candidate ) continue;
+                for ( int slot = 0; slot < 3; ++slot ) {
+                    if ( recent[ slot ] && !newer_ticket( event.ticket, recent[ slot ]->ticket ) ) continue;
+                    for ( int shift = 2; shift > slot; --shift ) recent[ shift ] = recent[ shift - 1 ];
+                    recent[ slot ] = &event;
+                    break;
+                }
+            }
+            for ( const auto* event : recent ) {
+                if ( !event ) break;
+                const float diff = distance( relative, event->relative_yaw );
                 // Similar yaws share evidence, even if their hypothesis names differ.
-                if ( diff <= 12.f ) score += event.hit ? 3.f : -3.f;
-                else if ( i == event.candidate ) score += event.hit ? .2f : -.25f;
+                if ( diff <= 12.f ) score += event->hit ? 3.f : -3.f;
+                else score += event->hit ? .2f : -.25f;
             }
             if ( score > best ) { best = score; out.valid = true; out.candidate = i; out.yaw = yaw; }
         }
