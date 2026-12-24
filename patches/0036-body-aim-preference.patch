@@ -1,0 +1,145 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index be06929..d44fe65 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -312,7 +312,7 @@ void AimPlayer::OnRoundStart( Player *player ) {
+ 	m_hitboxes.clear( );
+ }
+ 
+-void AimPlayer::SetupHitboxes( LagRecord *record, bool history ) {
++void AimPlayer::SetupHitboxes( LagRecord *record, bool history, bool prefer_body ) {
+ 	// reset hitboxes.
+ 	m_hitboxes.clear( );
+ 
+@@ -322,6 +322,22 @@ void AimPlayer::SetupHitboxes( LagRecord *record, bool history ) {
+ 		return;
+ 	}
+ 
++    // Try selected torso hitboxes first on preference shots. The regular scan
++    // remains available if none of these points meets the damage threshold.
++    if ( prefer_body ) {
++        const bool chest = history ? g_menu.main.aimbot.hitbox_history.get( 1 ) : g_menu.main.aimbot.hitbox.get( 1 );
++        const bool body = history ? g_menu.main.aimbot.hitbox_history.get( 2 ) : g_menu.main.aimbot.hitbox.get( 2 );
++        if ( body ) {
++            m_hitboxes.push_back( { HITBOX_BODY, HitscanMode::BODY_PREFERENCE } );
++            m_hitboxes.push_back( { HITBOX_PELVIS, HitscanMode::BODY_PREFERENCE } );
++        }
++        if ( chest ) {
++            m_hitboxes.push_back( { HITBOX_CHEST, HitscanMode::BODY_PREFERENCE } );
++            m_hitboxes.push_back( { HITBOX_THORAX, HitscanMode::BODY_PREFERENCE } );
++            m_hitboxes.push_back( { HITBOX_UPPER_CHEST, HitscanMode::BODY_PREFERENCE } );
++        }
++    }
++
+     // Automatic head preference must respect the selected hitboxes for this record.
+     const bool allow_head = history ? g_menu.main.aimbot.hitbox_history.get( 0 ) : g_menu.main.aimbot.hitbox.get( 0 );
+ 
+@@ -585,6 +601,9 @@ void Aimbot::find( ) {
+ 	if ( g_cl.m_weapon_id == ZEUS && !g_menu.main.aimbot.zeusbot.get( ) )
+ 		return;
+ 
++	// Keep one preference decision across targets and records until a shot is fired.
++	const bool prefer_body = hitscan_math::body_preference( g_menu.main.aimbot.body_preference.get( ), m_body_preference_shots );
++
+ 	// iterate all targets.
+ 	for ( const auto &t : m_targets ) {
+ 		if ( t->m_records.empty( ) )
+@@ -597,7 +616,7 @@ void Aimbot::find( ) {
+ 		if ( predicted ) {
+ 			LagRecord *front = predicted;
+ 
+-			t->SetupHitboxes( front, false );
++			t->SetupHitboxes( front, false, prefer_body );
+ 			if ( t->m_hitboxes.empty( ) )
+ 				continue;
+ 
+@@ -620,7 +639,7 @@ void Aimbot::find( ) {
+ 			if ( !ideal )
+ 				continue;
+ 
+-			t->SetupHitboxes( ideal, false );
++			t->SetupHitboxes( ideal, false, prefer_body );
+ 			if ( t->m_hitboxes.empty( ) )
+ 				continue;
+ 
+@@ -638,7 +657,7 @@ void Aimbot::find( ) {
+ 			if ( !last || last == ideal )
+ 				continue;
+ 
+-			t->SetupHitboxes( last, true );
++			t->SetupHitboxes( last, true, prefer_body );
+ 			if ( t->m_hitboxes.empty( ) )
+ 				continue;
+ 
+@@ -1091,7 +1110,8 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 					continue;
+ 
+ 				// prefered hitbox, just stop now.
+-				if ( it.m_mode == HitscanMode::PREFER && hitscan_math::prefer_immediately( out.m_damage, hp ) )
++				if ( it.m_mode == HitscanMode::BODY_PREFERENCE ||
++                     ( it.m_mode == HitscanMode::PREFER && hitscan_math::prefer_immediately( out.m_damage, hp ) ) )
+ 					done = true;
+ 
+ 				// this hitbox requires lethality to get selected, if that is the case.
+@@ -1257,6 +1277,7 @@ void Aimbot::apply( ) {
+ 			
+ 			// store fired shot.
+ 			g_shots.OnShotFire( m_target, m_damage, m_hitgroup, m_record );
++			m_body_preference_shots = ( m_body_preference_shots + 1u ) % 100u;
+ 		}
+ 
+         // Hitchance is tested against m_angle, the intended bullet direction.
+diff --git a/aimbot.h b/aimbot.h
+index 0a3d6fc..3593572 100644
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -7,7 +7,8 @@ enum HitscanMode : int {
+ 	NORMAL  = 0,
+ 	LETHAL  = 1,
+ 	LETHAL2 = 3,
+-	PREFER  = 4
++	PREFER  = 4,
++	BODY_PREFERENCE = 5
+ };
+ 
+ struct AnimationBackup_t {
+@@ -69,7 +70,7 @@ public:
+ 	void UpdateAnimations( LagRecord* record );
+ 	void OnNetUpdate( Player* player );
+ 	void OnRoundStart( Player* player );
+-	void SetupHitboxes( LagRecord* record, bool history );
++	void SetupHitboxes( LagRecord* record, bool history, bool prefer_body );
+ 	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points, int& hitgroup );
+ 	bool SetupHitboxPoints( LagRecord* record, BoneArray* bones, int index, std::vector< vec3_t >& points ) {
+ 		int hitgroup{};
+@@ -136,6 +137,8 @@ public:
+ 	float m_best_lag;
+ 	float m_best_height;
+ 	
++	unsigned m_body_preference_shots{};
++
+ 	// found target stuff.
+ 	Player*    m_target;
+ 	ang_t      m_angle;
+diff --git a/menu.h b/menu.h
+index 6214761..bc6bf01 100644
+--- a/menu.h
++++ b/menu.h
+@@ -33,6 +33,7 @@ public:
+ 	Slider	      hitchance_amount;
+ 	Checkbox      lagfix;
+ 	Checkbox	  correct;
++	Slider        body_preference;
+ 	MultiDropdown baim1;
+ 	MultiDropdown baim2;
+ 	Slider        baim_hp;
+@@ -128,6 +129,9 @@ public:
+ 		correct.setup( XOR( "correct anti-aim" ), XOR( "correct" ) );
+ 		RegisterElement( &correct, 1 );
+ 
++		body_preference.setup( XOR( "body aim preference" ), XOR( "body_aim_preference" ), 0.f, 100.f, true, 0, 0.f, 1.f, XOR( L"%" ) );
++		RegisterElement( &body_preference, 1 );
++
+ 		baim1.setup( XOR( "prefer body aim" ), XOR( "baim1" ), { XOR( "always" ), XOR( "lethal" ), XOR( "lethal x2" ), XOR( "fake" ), XOR( "in air" ) } );
+ 		RegisterElement( &baim1, 1 );
+ 

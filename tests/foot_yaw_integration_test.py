@@ -23,11 +23,12 @@ pre = r'''
 constexpr int FL_ONGROUND=1;
 struct vec3_t { float x{},y{},z{}; float length_2d()const{return std::sqrt(x*x+y*y);} };
 struct Layer {int m_sequence{24};float m_weight{},m_playback_rate{.02f},m_cycle{.37f};};
-struct Player {int id{1};int index(){return id;}};
+struct CCSGOPlayerAnimState{float m_aim_yaw_max{58.f};};
+struct Player {int id{1};CCSGOPlayerAnimState state{};int index(){return id;}CCSGOPlayerAnimState* m_PlayerAnimState(){return &state;}};
 struct LagRecord {
  Player* m_player{};int m_flags{1},m_pred_flags{1},m_lag{1};bool m_dormant{},m_fake_walk{},m_shot{},m_resolver_body_update{};
  float m_sim_time{1},m_pred_time{1},m_anim_time{1},m_network_yaw{20},m_body{},m_away{};
- vec3_t m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
+ vec3_t m_velocity{},m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
  std::array<float,8> m_start_feet_yaw{};int m_start_feet_count{},m_resolver_hypothesis{},m_resolver_context{},m_mode{};unsigned m_start_feet_mask{};
 };
 struct AimPlayer{Player* m_player{};std::deque<std::shared_ptr<LagRecord>>m_records;adaptive_resolver::state m_resolver_state{};float m_body_update{};int m_body_index{};};
@@ -59,6 +60,16 @@ int main(){
  current->m_flags=0;assert(!resolver.PrepareMovementFootYaw(&player,current.get()));current->m_flags=1;
  tags_available=false;assert(!resolver.PrepareMovementFootYaw(&player,current.get()));tags_available=true;
  auto stale=*current;assert(!resolver.PrepareMovementFootYaw(&player,&stale));
+ // A continuous record can add the supplied lean-side hypothesis without bypassing feedback.
+ data.m_resolver_state.clear();current->m_start_feet_count=0;current->m_velocity={100,0,0};current->m_anim_velocity={100,0,0};current->m_lag=2;
+ current->m_layers[6].m_weight=.5f;current->m_layers[7].m_weight=0.f;current->m_layers[12].m_weight=.4f;
+ resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis==adaptive_resolver::layer_side);
+ const float selected=current->m_eye_angles.y;
+ data.m_resolver_state.add_feedback(33,current->m_resolver_context,current->m_resolver_hypothesis,selected,current->m_body,current->m_network_yaw,current->m_sim_time,false);
+ resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis!=adaptive_resolver::layer_side);
+ data.m_resolver_state.clear();previous->m_dormant=true;resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis!=adaptive_resolver::layer_side);
+ previous->m_dormant=false;current->m_shot=true;current->m_lag=1;resolver.ResolveAngles(&player,current.get());assert(current->m_mode==Modes::RESOLVE_SHOT&&current->m_eye_angles.y==20.f);
+ resolver.overridden=true;resolver.ResolveAngles(&player,current.get());assert(current->m_eye_angles.y==30.f&&current->m_resolver_hypothesis==-1);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='csgo-foot-yaw-') as tmp:

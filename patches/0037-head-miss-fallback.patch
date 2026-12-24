@@ -1,0 +1,104 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index d44fe65..221dc8c 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -249,6 +249,7 @@ void AimPlayer::OnNetUpdate( Player *player ) {
+             m_resolver_ticket = 0;
+             m_body_update = FLT_MAX;
+             m_body_index = m_missed_shots = 0;
++            m_head_miss.consume( );
+             m_prefer_stand.clear( );
+             m_prefer_air.clear( );
+ 			// add new record.
+@@ -616,7 +617,7 @@ void Aimbot::find( ) {
+ 		if ( predicted ) {
+ 			LagRecord *front = predicted;
+ 
+-			t->SetupHitboxes( front, false, prefer_body );
++			t->SetupHitboxes( front, false, prefer_body || t->m_head_miss.pending( ) );
+ 			if ( t->m_hitboxes.empty( ) )
+ 				continue;
+ 
+@@ -639,7 +640,7 @@ void Aimbot::find( ) {
+ 			if ( !ideal )
+ 				continue;
+ 
+-			t->SetupHitboxes( ideal, false, prefer_body );
++			t->SetupHitboxes( ideal, false, prefer_body || t->m_head_miss.pending( ) );
+ 			if ( t->m_hitboxes.empty( ) )
+ 				continue;
+ 
+@@ -657,7 +658,7 @@ void Aimbot::find( ) {
+ 			if ( !last || last == ideal )
+ 				continue;
+ 
+-			t->SetupHitboxes( last, true, prefer_body );
++			t->SetupHitboxes( last, true, prefer_body || t->m_head_miss.pending( ) );
+ 			if ( t->m_hitboxes.empty( ) )
+ 				continue;
+ 
+diff --git a/aimbot.h b/aimbot.h
+index 3593572..eb931de 100644
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "resolver_feedback.h"
++#include "hitscan_math.h"
+ #include "adaptive_resolver.h"
+ #include "animation_reconstruction.h"
+ 
+@@ -61,6 +62,7 @@ public:
+     std::uint32_t m_resolver_epoch{};
+     adaptive_resolver::state m_resolver_state{};
+     std::uint32_t m_resolver_ticket{};
++    hitscan_math::head_miss_fallback m_head_miss{};
+ 	float     m_body_update;
+ 	int m_body_index;
+ 
+@@ -83,6 +85,7 @@ public:
+         ++m_resolver_epoch;
+         m_resolver_state.clear( );
+         m_resolver_ticket = 0;
++        m_head_miss.consume( );
+         m_resolver_anim_valid = false;
+ 		m_player       = nullptr;
+ 		m_spawn        = 0.f;
+diff --git a/shots.cpp b/shots.cpp
+index f442ec1..acdbd2b 100644
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -18,6 +18,7 @@ void Shots::OnShotFire( Player *target, float damage, int aimed_hitgroup, LagRec
+     shot.m_resolver_epoch = data->m_resolver_epoch;
+     if ( ++data->m_resolver_ticket == 0 ) ++data->m_resolver_ticket;
+     shot.m_resolver_ticket = data->m_resolver_ticket;
++    data->m_head_miss.consume( );
+     shot.m_aimed_hitgroup = aimed_hitgroup;
+     shot.m_target_spawn = target->m_flSpawnTime( );
+     if ( g_cl.m_weapon_info && feature_helpers::is_finite( g_cl.m_weapon_info->m_range ) &&
+@@ -133,7 +134,7 @@ void Shots::Process( ) {
+     for ( auto& shot : m_shots ) {
+         if ( !shot.m_feedback.ready( now ) ) continue;
+         shot.m_feedback.processed = true;
+-        if ( shot.m_feedback.hurt || g_menu.main.config.mode.get( ) == 1 || !shot.m_record || !shot.m_record->m_setup ) continue;
++        if ( shot.m_feedback.hurt || !shot.m_record || !shot.m_record->m_setup ) continue;
+         Player* target = g_csgo.m_entlist->GetClientEntity< Player* >( shot.m_target_index );
+         if ( !target || target != shot.m_target || !target->alive( ) || target->dormant( ) ||
+             target->m_flSpawnTime( ) != shot.m_target_spawn || shot.m_record->m_player != target ) continue;
+@@ -142,6 +143,8 @@ void Shots::Process( ) {
+         vec3_t dir = shot.m_impact_pos - shot.m_pos;
+         const float impact_distance = dir.normalize( );
+         if ( !feature_helpers::is_finite( impact_distance ) || impact_distance <= .001f ) continue;
++        if ( shot.m_aimed_hitgroup == HITGROUP_HEAD ) data->m_head_miss.miss( shot.m_resolver_ticket );
++        if ( g_menu.main.config.mode.get( ) == 1 ) continue;
+         BackupRecord backup;
+         backup.store( target );
+         if ( !shot.m_record->cache( ) ) {
+@@ -255,6 +258,7 @@ void Shots::OnHurt( IGameEvent *evt ) {
+     if ( !shot || !shot->m_feedback.note_hurt( ) ) return;
+     AimPlayer* data = &g_aimbot.m_players[ victim - 1 ];
+     if ( data->m_player != target || data->m_resolver_epoch != shot->m_resolver_epoch ) return;
++    data->m_head_miss.hurt( shot->m_resolver_ticket );
+     const size_t mode = shot->m_record->m_mode;
+     if ( shot->m_feedback.counted ) {
+         data->m_resolver_state.remove_feedback( shot->m_resolver_ticket );

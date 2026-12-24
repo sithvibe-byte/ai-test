@@ -53,6 +53,34 @@ int main( ) {
     player.clear( );
     assert( !player.have_previous && !player.have_last_move );
 
+    layer_input layer{};
+    layer.speed = 130.f; layer.movement_weight = .5f; layer.lean_weight = .4f; layer.max_yaw = 58.f; layer.lag = 2;
+    auto estimate = layer_offset( layer );
+    assert( estimate.valid && std::fabs( estimate.offset - 43.5f ) < .01f );
+    layer.adjust_sequence = 979; layer.adjust_weight = layer.adjust_cycle = 0.f;
+    assert( layer_offset( layer ).offset < 0.f );
+    layer.adjust_sequence = 1; layer.movement_weight = 0.f; assert( !layer_offset( layer ).valid );
+    layer.speed = 0.f;
+    assert( layer_offset( layer ).offset == 58.f );
+    layer.lag = 1; assert( !layer_offset( layer ).valid ); layer.lag = 2;
+    layer.shot = true; assert( !layer_offset( layer ).valid ); layer.shot = false;
+    layer.previous_shot = true; assert( !layer_offset( layer ).valid ); layer.previous_shot = false;
+    layer.strafe_weight = .01f; assert( !layer_offset( layer ).valid ); layer.strafe_weight = 0.f;
+    layer.lean_weight = 0.f; assert( !layer_offset( layer ).valid ); layer.lean_weight = -.2f;
+    layer.movement_weight = std::numeric_limits<float>::quiet_NaN(); assert( !layer_offset( layer ).valid );
+    layer.movement_weight = 0.f; layer.max_yaw = 75.f; assert( layer_offset( layer ).offset == -60.f );
+
+    sample layered{ 15.f, 20.f, 0.f, 100.f, 0.f, 0.f, true, false, true };
+    layered.layer_valid = true; layered.layer_offset = 45.f;
+    decision layer_pick = player.choose( layered, false );
+    assert( layer_pick.candidate == layer_side && layer_pick.yaw == 65.f );
+    player.add_feedback( 55, layer_pick.movement, layer_pick.candidate, layer_pick.yaw, layered.body_yaw, layered.eye, layered.time, false );
+    assert( player.choose( layered, false ).candidate != layer_side );
+    player.clear( );
+    layered.speed = 0.f;
+    assert( player.choose( layered, true ).candidate == body );
+
+
     s = { 30.f, 45.f, 0.f, 100.f, 0.f, 0.f, true, false, true };
     for ( int i = 0; i < 4; ++i ) { s.time = 30.f + static_cast< float >( i ) * .1f; player.observe( s ); }
     s.time += .1f; s.speed = 0.f; s.eye = 90.f;

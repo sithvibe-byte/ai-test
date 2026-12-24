@@ -24,7 +24,7 @@ pre = r'''
 #include "hitscan_math.h"
 constexpr int HITGROUP_GENERIC=0,ZEUS=31;
 struct vec3_t {float x{},y{},z{};bool operator==(const vec3_t& b)const{return x==b.x&&y==b.y&&z==b.z;}};
-enum HitscanMode:int{NORMAL=0,LETHAL=1,LETHAL2=3,PREFER=4};
+enum HitscanMode:int{NORMAL=0,LETHAL=1,LETHAL2=3,PREFER=4,BODY_PREFERENCE=5};
 struct HitscanBox_t{int m_index;HitscanMode m_mode;};
 struct HitscanData_t{float m_damage{};vec3_t m_pos{};int m_hitgroup{};};
 struct Player {int health{100};int m_iHealth(){return health;}};

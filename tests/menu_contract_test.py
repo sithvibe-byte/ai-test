@@ -17,6 +17,8 @@ current = re.sub(rb'\n\t\t[A-Za-z_]+\.SetNavigation\( [0-5], "[^"]+" \);', b'', 
 # New controls are additive; remove their exact declarations and registrations
 # before checking that every previous serialized control remains unchanged.
 additions = (
+    b'\tSlider        body_preference;\n',
+    b'\t\tbody_preference.setup( XOR( "body aim preference" ), XOR( "body_aim_preference" ), 0.f, 100.f, true, 0, 0.f, 1.f, XOR( L"%" ) );\n\t\tRegisterElement( &body_preference, 1 );\n\n',
     b'\tCheckbox avoid_lastmove;\n\tSlider min_amount;\n\tCheckbox flick_twice;\n',
     b'\n        avoid_lastmove.setup( XOR( "avoid last move" ), XOR( "avoid_lastmove" ) );\n        avoid_lastmove.AddShowCallback( callbacks::IsAntiAimModeStand );\n        RegisterElement( &avoid_lastmove );\n        min_amount.setup( XOR( "avoid amount" ), XOR( "min_amount" ), 36.f, 60.f, false, 0, 36.f, 1.f );\n        min_amount.AddShowCallback( callbacks::IsAntiAimModeStand );\n        RegisterElement( &min_amount );\n        flick_twice.setup( XOR( "flick twice" ), XOR( "flick_twice" ) );\n        flick_twice.AddShowCallback( callbacks::IsAntiAimModeStand );\n        RegisterElement( &flick_twice );\n',
     b'    Checkbox      history_skeleton;\n',

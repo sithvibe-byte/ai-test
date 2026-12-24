@@ -9,7 +9,8 @@
 namespace adaptive_resolver {
 enum context { standing, moving, fakewalking, airborne, context_count };
 enum hypothesis { body, network, mirror, left, right, back, last_move, velocity_left, velocity_right, learned,
-    start_feet_0, start_feet_1, start_feet_2, start_feet_3, start_feet_4, start_feet_5, start_feet_6, start_feet_7, hypothesis_count };
+    start_feet_0, start_feet_1, start_feet_2, start_feet_3, start_feet_4, start_feet_5, start_feet_6, start_feet_7,
+    layer_side, layer_opposite, hypothesis_count };
 
 inline float angle( float value ) {
     value = std::fmod( value, 360.f );
@@ -19,12 +20,43 @@ inline float angle( float value ) {
 }
 inline float distance( float a, float b ) { return std::fabs( angle( a - b ) ); }
 
+// Only the snippet's unambiguous lean branch is available without simulated layers.
+struct layer_input {
+    float speed{}, movement_weight{}, strafe_weight{}, lean_weight{}, max_yaw{};
+    int lag{}, adjust_sequence{};
+    float adjust_weight{}, adjust_cycle{};
+    bool shot{}, previous_shot{};
+};
+struct layer_result { float offset{}; bool valid{}; };
+inline layer_result layer_offset( const layer_input& in ) {
+    layer_result out;
+    if ( in.shot || in.previous_shot || !feature_helpers::is_finite( in.speed ) || in.speed < 0.f || in.speed > 2000.f ||
+         !feature_helpers::is_finite( in.movement_weight ) || in.movement_weight < 0.f || in.movement_weight > 1.f ||
+         !feature_helpers::is_finite( in.strafe_weight ) || std::fabs( in.strafe_weight ) >= .001f ||
+         !feature_helpers::is_finite( in.lean_weight ) || std::fabs( in.lean_weight ) <= .001f || std::fabs( in.lean_weight ) > 1.f ||
+         !feature_helpers::is_finite( in.adjust_weight ) || !feature_helpers::is_finite( in.adjust_cycle ) ||
+         ( in.speed <= 1.f && in.lag <= 1 ) || ( in.speed > 1.f && in.movement_weight == 0.f ) ) return out;
+    const float maximum = feature_helpers::is_finite( in.max_yaw ) && in.max_yaw >= 29.f && in.max_yaw <= 180.f ?
+        std::min( in.max_yaw, 60.f ) : 58.f;
+    const float dynamic_max = maximum - ( maximum - 29.f ) * std::min( in.speed / 260.f, 1.f );
+    const float amount = in.movement_weight == 0.f ? maximum :
+        std::min( ( 1.f - in.movement_weight ) * 10000.f, in.speed > 1.f ? dynamic_max : maximum );
+    if ( amount <= .001f ) return out;
+    float side = in.lean_weight < 0.f ? -1.f : 1.f;
+    if ( in.adjust_sequence == 979 && in.adjust_weight == 0.f && in.adjust_cycle == 0.f ) side = -side;
+    out.offset = side * amount;
+    out.valid = true;
+    return out;
+}
+
 struct sample {
     float time{}, eye{}, body_yaw{}, speed{}, velocity_yaw{}, away{};
     bool grounded{}, fake_walk{}, velocity_valid{};
     float start_feet_yaw[ 8 ]{};
     int start_feet_count{};
     unsigned start_feet_mask{};
+    float layer_offset{};
+    bool layer_valid{};
 };
 struct feedback {
     std::uint32_t ticket{};
@@ -147,20 +179,25 @@ struct state {
             s.body_yaw, s.eye, 2.f * s.body_yaw - s.eye, s.body_yaw + 58.f, s.body_yaw - 58.f,
             s.away + 180.f, last_move_yaw, s.velocity_yaw + 90.f, s.velocity_yaw - 90.f, s.eye + moving_offset,
             s.start_feet_yaw[ 0 ], s.start_feet_yaw[ 1 ], s.start_feet_yaw[ 2 ], s.start_feet_yaw[ 3 ],
-            s.start_feet_yaw[ 4 ], s.start_feet_yaw[ 5 ], s.start_feet_yaw[ 6 ], s.start_feet_yaw[ 7 ]
+            s.start_feet_yaw[ 4 ], s.start_feet_yaw[ 5 ], s.start_feet_yaw[ 6 ], s.start_feet_yaw[ 7 ],
+            s.eye + s.layer_offset, s.eye - s.layer_offset
         };
         float best = -1000.f;
         for ( int i = 0; i < hypothesis_count; ++i ) {
-            if ( i >= start_feet_0 && ( movement != moving || s.start_feet_count < 1 || s.start_feet_count > 8 ||
+            if ( i >= start_feet_0 && i <= start_feet_7 && ( movement != moving || s.start_feet_count < 1 || s.start_feet_count > 8 ||
                 !( s.start_feet_mask & ( 1u << ( i - start_feet_0 ) ) ) || !feature_helpers::is_finite( candidates[ i ] ) ||
                 std::fabs( candidates[ i ] ) > 180.f ) ) continue;
+            if ( ( i == layer_side || i == layer_opposite ) &&
+                 ( !s.layer_valid || !s.grounded || !feature_helpers::is_finite( s.layer_offset ) ||
+                   std::fabs( s.layer_offset ) <= .001f || std::fabs( s.layer_offset ) > 60.f ) ) continue;
             if ( ( i == last_move && !last_valid ) || ( i == learned && !learned_valid ) ||
                  ( ( i == velocity_left || i == velocity_right ) && ( movement != airborne || !s.velocity_valid ) ) ) continue;
             const float yaw = angle( candidates[ i ] );
             const float relative = angle( yaw - s.body_yaw );
             float score = i == body ? ( movement == moving ? 3.f : .8f ) :
                 i == learned ? 1.25f : i == last_move ? 1.1f : i == back ? .7f : .4f;
-            if ( i >= start_feet_0 ) score = s.start_feet_count == 1 ? 3.25f : 2.75f;
+            if ( i >= start_feet_0 && i <= start_feet_7 ) score = s.start_feet_count == 1 ? 3.25f : 2.75f;
+            if ( i == layer_side ) score = movement == moving ? 3.1f : 1.35f;
             if ( out.alternating && i == mirror ) score += .5f;
             if ( movement == airborne && ( i == velocity_left || i == velocity_right ) ) score += .5f;
             for ( const auto& event : events ) {

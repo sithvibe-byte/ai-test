@@ -22,15 +22,15 @@ struct Client{Cmd* m_cmd{};bool* m_packet{};Player* m_local{};int m_weapon_id{},
 struct Config{bool v{};bool get(){return v;}};struct Menu{struct{struct{Config silent,norecoil;}aimbot;}main;}g_menu;
 struct Cvar{float value{2};float GetFloat(){return value;}};struct Engine{ang_t view{};void SetViewAngles(ang_t a){view=a;}};struct Csgo{Cvar* weapon_recoil_scale{};Engine* m_engine{};}g_csgo;
 struct Shots{int count{};void OnShotFire(Player*,float,int,LagRecord*){++count;}}g_shots;namespace game{int TIME_TO_TICKS(float t){return int(t*64+.5f);}}
-struct Aimbot{Player* m_target{};LagRecord* m_record{};ang_t m_angle{10,20,0};float m_damage{};int m_hitgroup{};void apply();};
+struct Aimbot{unsigned m_body_preference_shots{};Player* m_target{};LagRecord* m_record{};ang_t m_angle{10,20,0};float m_damage{};int m_hitgroup{};void apply();};
 '''
 post = r'''
 int main(){static Cmd cmd;static Player player,target;static LagRecord record;static Cvar scale;static Engine engine;static bool packet=true;g_cl.m_cmd=&cmd;g_cl.m_local=&player;g_cl.m_packet=&packet;g_csgo={&scale,&engine};Aimbot bot;
- cmd.m_buttons=IN_ATTACK;cmd.m_view_angles={10,20,0};bot.apply();assert(cmd.m_view_angles.x==10&&cmd.m_view_angles.y==20&&g_shots.count==0);
- bot.m_target=&target;bot.m_record=&record;cmd.m_view_angles={0,0,0};bot.apply();assert(cmd.m_view_angles.x==6&&cmd.m_view_angles.y==18&&g_shots.count==1&&cmd.m_tick==134);assert(cmd.m_view_angles.x+player.punch.x*scale.value==bot.m_angle.x);
+ cmd.m_buttons=IN_ATTACK;cmd.m_view_angles={10,20,0};bot.apply();assert(cmd.m_view_angles.x==10&&cmd.m_view_angles.y==20&&g_shots.count==0&&bot.m_body_preference_shots==0);
+ bot.m_target=&target;bot.m_record=&record;cmd.m_view_angles={0,0,0};bot.apply();assert(cmd.m_view_angles.x==6&&cmd.m_view_angles.y==18&&g_shots.count==1&&cmd.m_tick==134&&bot.m_body_preference_shots==1);assert(cmd.m_view_angles.x+player.punch.x*scale.value==bot.m_angle.x);
  g_menu.main.aimbot.norecoil.v=true;cmd.m_view_angles={0,0,0};bot.apply();assert(cmd.m_view_angles.x==6&&cmd.m_view_angles.y==18&&g_shots.count==2);
  bot.m_target=nullptr;bot.m_record=nullptr;cmd.m_view_angles={10,20,0};bot.apply();assert(cmd.m_view_angles.x==6&&cmd.m_view_angles.y==18);
- bot.m_target=&target;bot.m_record=&record;g_menu.main.aimbot.norecoil.v=false;cmd.m_buttons=IN_ATTACK2;g_cl.m_weapon_id=0;cmd.m_view_angles={3,4,0};bot.apply();assert(cmd.m_view_angles.x==3&&cmd.m_view_angles.y==4);
+ bot.m_target=&target;bot.m_record=&record;g_menu.main.aimbot.norecoil.v=false;cmd.m_buttons=IN_ATTACK2;g_cl.m_weapon_id=0;cmd.m_view_angles={3,4,0};bot.apply();assert(cmd.m_view_angles.x==3&&cmd.m_view_angles.y==4&&bot.m_body_preference_shots==2);
  g_cl.m_weapon_id=REVOLVER;bot.apply();assert(cmd.m_view_angles.x==6&&cmd.m_view_angles.y==18);g_csgo.weapon_recoil_scale=nullptr;bot.apply();assert(cmd.m_view_angles.x==10&&cmd.m_view_angles.y==20);
  g_csgo.weapon_recoil_scale=&scale;player.punch.x=std::numeric_limits<float>::quiet_NaN();bot.apply();assert(cmd.m_view_angles.x==10&&cmd.m_view_angles.y==20);
 }

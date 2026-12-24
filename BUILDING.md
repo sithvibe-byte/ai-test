@@ -130,7 +130,27 @@ The `skin browser` tab groups weapons, knives, and gloves. Select a category, mo
 
 <!-- coderabbit-ai-generated-section:v1:1f777cef2868d03f0e755f71c51f381971137fdb96f350e6719f846f8e7ceab9 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1b295a597d9f6c3447c9fdc282cd42c3e9a2aa0bb09a3551f21427ddf9ff2631 -->
+
 The aimbot option `allow lethal below minimum` caps direct and penetration minimums at the target’s health when enabled. Percentage thresholds retain their existing 100 HP scaling cap. Body-only selection excludes head preferences, automatic head preference respects the selected hitboxes, and pelvis and upper-chest scanning includes their centers. Aimbot-selected shots compensate recoil to match hitchance even when the manual `compensate recoil` option is off; untargeted shots still follow that option.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c6d5f591a85f9ade416aa534be4b9c43b1651d27634b4b42d0f6795027bedef3 -->
+
+The aimbot tab includes a `body aim preference` slider. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:29479b3d98671ceeb58fe5f07a6b11525473bbc0373cb03a457fba04df4f3cf2 -->
+
+At 0% it adds no percentage-based preference; higher values try selected chest or body hitboxes first on that percentage of targeted shots.
+
+<!-- /coderabbit-ai-generated:v1 --> At 100% it tries them on every targeted shot. If no selected torso point meets the damage threshold, the usual scan still runs. Body-only settings retain priority, and actual results also depend on available hitboxes, target selection, and hitchance. The slider does not change resolver or correction settings. Verify the behavior in game. After a head-targeted shot has an impact without a matched hurt event, the next shot at that player tries selected chest or body hitboxes first. A late matched hurt cancels the pending fallback. This detection depends on shot events and does not establish why the shot missed.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -184,7 +204,13 @@ The `resolver` override key supports hold or toggle mode. It selects the eligibl
 
 <!-- coderabbit-ai-generated-section:v1:81c314a10ea97adc1d31a5be93c89fcc777e768400a0a511e44d7bdb3eafe9af -->
 
-The replacement resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. It detects alternating network yaw patterns, keeps feedback for their phases separate, and can reuse a consistent recent moving offset. Confirmed head hits and plausible head misses provide short-lived feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. These are heuristic estimates and have not been validated in-game. Anti-aim respects manual directions and skips ladders and noclip. Grounded movement-start records with consecutive unchoked updates can add foot-yaw hypotheses from all eight movement start-cycle tags in the supported 2018 model format. If tags are missing or cycles match multiple directions, the existing resolver provides the fallback; ambiguous matches remain separate candidates. This calculation is disabled when its model lookup or input checks fail.
+The replacement resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. It detects alternating network yaw patterns, keeps feedback for their phases separate, and can reuse a consistent recent moving offset. Confirmed head hits and plausible head misses provide short-lived feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4cab5c637efe699b5b282b23694478d22b381a92adbcc8c1aae4fe555bc0b97a -->
+
+The resolver also considers a guarded layer-based lean and movement-weight offset, adapted from the supplied desync snippet, as an additional yaw hypothesis for continuous grounded records already being corrected. Existing shot feedback can promote or penalize it. The supplied playback-rate comparison requires alternate simulated animation states that this client does not have; its velocity reconstruction is also not applied to the existing animation pipeline. These are heuristic estimates and have not been validated in-game.
+
+<!-- /coderabbit-ai-generated:v1 --> Anti-aim respects manual directions and skips ladders and noclip. Grounded movement-start records with consecutive unchoked updates can add foot-yaw hypotheses from all eight movement start-cycle tags in the supported 2018 model format. If tags are missing or cycles match multiple directions, the existing resolver provides the fallback; ambiguous matches remain separate candidates. This calculation is disabled when its model lookup or input checks fail.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
