@@ -58,7 +58,13 @@ Press **Insert** to open the menu. Choose a section on the left and a tab across
 
 <!-- coderabbit-ai-generated-section:v1:900d49c5b8e2ccf2048b1a9f1eb1bf2e8fa9122710a40896e4ab514c6480cfea -->
 
-The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow. Player and weapon chams offer shaded, flat, glow, crystal and two wireframe materials. Self chams default to `legacy`, which preserves the previous flat-self setting. The `visual extras` tab also includes a proximity-based grenade warning. Player boxes use the supplied fork’s projected collision bounds and outline style; historical skeletons and projectile glow have separate controls. World material settings retain night-mode prop coloring when transparency is disabled. The misc tab includes a 3D hitmarker, matched to local bullet impacts and hurt events in either order. The new materials require in-game visual testing.
+The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow. Player and weapon chams offer shaded, flat, glow, crystal and two wireframe materials. Self chams default to `legacy`, which preserves the previous flat-self setting. The `visual extras` tab also includes a proximity-based grenade warning. Player boxes use the supplied fork’s projected collision bounds and outline style; historical skeletons and projectile glow have separate controls. World material settings retain night-mode prop coloring when transparency is disabled. The misc tab includes a 3D hitmarker, matched to local bullet impacts and hurt events in either order. <!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:96ffee57afc5de7ccb0b12754d2741e902e34dc7b45caed45c05213ed960d6db -->
+
+Glow chams use the existing visible, invisible, self, and weapon color pickers. The `visual extras` tab defaults weapon chams to `overlay`, drawing the skinned weapon first; `weapon overlay opacity` controls the second pass. Choose `replace` for the earlier single-pass behavior and use `weapon opacity` for that mode. Other active engine material overrides continue to take priority. The new materials and skin layering require in-game visual testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

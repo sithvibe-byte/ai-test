@@ -17,6 +17,10 @@ current = re.sub(rb'\n\t\t[A-Za-z_]+\.SetNavigation\( [0-5], "[^"]+" \);', b'', 
 # New controls are additive; remove their exact declarations and registrations
 # before checking that every previous serialized control remains unchanged.
 additions = (
+    b' Dropdown weapon_layering;\n',
+    b' Slider weapon_overlay_blend;\n',
+    b'  weapon_layering.setup( XOR( "weapon chams style" ), XOR( "weapon_layering" ), { XOR( "replace" ), XOR( "overlay" ) }, true, 1 );\n  RegisterElement( &weapon_layering );\n',
+    b'  weapon_overlay_blend.setup( XOR( "weapon overlay opacity" ), XOR( "weapon_overlay_blend" ), 10.f, 100.f, true, 0, 50.f, 1.f, XOR( L"%" ) );\n  RegisterElement( &weapon_overlay_blend );\n',
     b'\tSlider        body_preference;\n',
     b'\t\tbody_preference.setup( XOR( "body aim preference" ), XOR( "body_aim_preference" ), 0.f, 100.f, true, 0, 0.f, 1.f, XOR( L"%" ) );\n\t\tRegisterElement( &body_preference, 1 );\n\n',
     b'\tCheckbox avoid_lastmove;\n\tSlider min_amount;\n\tCheckbox flick_twice;\n',

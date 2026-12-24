@@ -1,0 +1,225 @@
+diff --git a/chams.cpp b/chams.cpp
+index b25b624..c060871 100644
+--- a/chams.cpp
++++ b/chams.cpp
+@@ -62,7 +62,17 @@ void Chams::SetAlpha( float alpha, IMaterial* mat ) {
+ }
+ 
+ void Chams::SetupMaterial( IMaterial* mat, Color col, bool z_flag ) {
+-	SetColor( col );
++    // The glow shader uses an environment-map tint instead of the usual vertex color.
++    bool tinted = false;
++    if ( mat && mat == glow_rim ) {
++        bool found{};
++        IMaterialVar* tint = mat->FindVar( XOR( "$envmaptint" ), &found );
++        if ( found && tint ) {
++            tint->SetVecValue( col.r( ) / 255.f, col.g( ) / 255.f, col.b( ) / 255.f );
++            tinted = true;
++        }
++    }
++    SetColor( tinted ? colors::white : col );
+ 
+ 	// mat->SetFlag( MATERIAL_VAR_HALFLAMBERT, flags );
+ 	mat->SetFlag( MATERIAL_VAR_ZNEARER, z_flag );
+@@ -248,7 +258,7 @@ void Chams::RenderPlayer( Player* player ) {
+             const int selection = choice == 0 ? ( g_menu.main.visual_extras.local_flat.get( ) ? 1 : 0 ) : choice - 1;
+             IMaterial* material = MaterialFor( selection );
+             if ( material ) {
+-                ScopedChamFlags flags{ material, IsWireframe( selection ) };
++                ScopedChamFlags flags{ material, IsWireframe( selection ), material == glow_rim };
+                 SetAlpha( g_menu.main.players.chams_local_blend.get( ) / 100.f );
+                 SetupMaterial( material, g_menu.main.players.chams_local_col.get( ), false );
+                 player->DrawModel( );
+@@ -275,7 +285,7 @@ void Chams::RenderPlayer( Player* player ) {
+         const int selection = static_cast< int >( g_menu.main.players.chams_enemy_material.get( ) );
+         IMaterial* material = MaterialFor( selection );
+         if ( !material ) { player->DrawModel( ); m_running = false; return; }
+-        ScopedChamFlags flags{ material, IsWireframe( selection ) };
++        ScopedChamFlags flags{ material, IsWireframe( selection ), material == glow_rim };
+ 		if( g_menu.main.players.chams_enemy.get( 1 ) ) {
+ 			SetAlpha( g_menu.main.players.chams_enemy_blend.get( ) / 100.f );
+ 			SetupMaterial( material, g_menu.main.players.chams_enemy_invis.get( ), true );
+@@ -296,7 +306,7 @@ void Chams::RenderPlayer( Player* player ) {
+         const int selection = static_cast< int >( g_menu.main.players.chams_friendly_material.get( ) );
+         IMaterial* material = MaterialFor( selection );
+         if ( !material ) { player->DrawModel( ); m_running = false; return; }
+-        ScopedChamFlags flags{ material, IsWireframe( selection ) };
++        ScopedChamFlags flags{ material, IsWireframe( selection ), material == glow_rim };
+ 		if( g_menu.main.players.chams_friendly.get( 1 ) ) {
+ 			SetAlpha( g_menu.main.players.chams_friendly_blend.get( ) / 100.f );
+ 			SetupMaterial( material, g_menu.main.players.chams_friendly_invis.get( ), true );
+diff --git a/chams.h b/chams.h
+index aeee9c1..94d49df 100644
+--- a/chams.h
++++ b/chams.h
+@@ -4,9 +4,16 @@
+ class ScopedChamFlags {
+     IMaterial* m_material;
+     bool m_nearer{}, m_fog{}, m_ignore{}, m_wire{};
++    IMaterialVar* m_envmap_tint{};
++    float m_saved_tint[ 3 ]{};
+ public:
+-    ScopedChamFlags( IMaterial* material, bool wire ) : m_material{ material } {
++    ScopedChamFlags( IMaterial* material, bool wire, bool save_tint = false ) : m_material{ material } {
+         if ( !m_material ) return;
++        if ( save_tint ) {
++            bool found{};
++            IMaterialVar* tint = m_material->FindVar( XOR( "$envmaptint" ), &found );
++            if ( found && tint ) { m_envmap_tint = tint; tint->GetVecValue( m_saved_tint, 3 ); }
++        }
+         m_nearer = m_material->GetFlag( MATERIAL_VAR_ZNEARER );
+         m_fog = m_material->GetFlag( MATERIAL_VAR_NOFOG );
+         m_ignore = m_material->GetFlag( MATERIAL_VAR_IGNOREZ );
+@@ -15,6 +22,7 @@ public:
+     }
+     ~ScopedChamFlags( ) {
+         if ( !m_material ) return;
++        if ( m_envmap_tint ) m_envmap_tint->SetVecValue( m_saved_tint[ 0 ], m_saved_tint[ 1 ], m_saved_tint[ 2 ] );
+         m_material->SetFlag( MATERIAL_VAR_ZNEARER, m_nearer );
+         m_material->SetFlag( MATERIAL_VAR_NOFOG, m_fog );
+         m_material->SetFlag( MATERIAL_VAR_IGNOREZ, m_ignore );
+diff --git a/menu.h b/menu.h
+index bc6bf01..e99635f 100644
+--- a/menu.h
++++ b/menu.h
+@@ -2200,8 +2200,10 @@ class VisualExtrasTab : public Tab {
+ public:
+  Checkbox weapon_chams;
+  Dropdown weapon_material;
++ Dropdown weapon_layering;
+  Colorpicker weapon_color;
+  Slider weapon_blend;
++ Slider weapon_overlay_blend;
+  Checkbox local_flat;
+  Checkbox grenade_warning;
+  Checkbox lby_ghost;
+@@ -2216,10 +2218,14 @@ public:
+   RegisterElement( &weapon_chams );
+   weapon_material.setup( XOR( "weapon material" ), XOR( "weapon_material" ), { XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );
+   RegisterElement( &weapon_material );
++  weapon_layering.setup( XOR( "weapon chams style" ), XOR( "weapon_layering" ), { XOR( "replace" ), XOR( "overlay" ) }, true, 1 );
++  RegisterElement( &weapon_layering );
+   weapon_color.setup( XOR( "weapon color" ), XOR( "weapon_color" ), { 150, 200, 60 } );
+   RegisterElement( &weapon_color );
+   weapon_blend.setup( XOR( "weapon opacity" ), XOR( "weapon_blend" ), 10.f, 100.f, false, 0, 100.f, 1.f, XOR( L"%" ) );
+   RegisterElement( &weapon_blend );
++  weapon_overlay_blend.setup( XOR( "weapon overlay opacity" ), XOR( "weapon_overlay_blend" ), 10.f, 100.f, true, 0, 50.f, 1.f, XOR( L"%" ) );
++  RegisterElement( &weapon_overlay_blend );
+   local_flat.setup( XOR( "flat local chams" ), XOR( "local_chams_flat" ) );
+   RegisterElement( &local_flat );
+   grenade_warning.setup( XOR( "nearby grenade warning" ), XOR( "grenade_warning" ) );
+diff --git a/modelrender.cpp b/modelrender.cpp
+index 4c2d324..3442934 100644
+--- a/modelrender.cpp
++++ b/modelrender.cpp
+@@ -2,42 +2,34 @@
+ #include "feature_helpers.h"
+ 
+ void Hooks::DrawModelExecute( uintptr_t ctx, const DrawModelState_t& state, const ModelRenderInfo_t& info, matrix3x4_t* bone ) {
+-	IMaterial* material = nullptr;
+-	float previous_color[ 3 ]{};
+-	float previous_blend{};
+-	bool old_z_nearer{}, old_no_fog{}, old_ignore_z{}, old_wire{};
++    if ( !g_chams.DrawModel( ctx, state, info, bone ) ) return;
+ 
+-	if( g_cl.m_processing && info.m_model && !g_chams.m_running &&
+-		g_menu.main.visual_extras.weapon_chams.get( ) &&
+-		!g_csgo.m_studio_render->m_pForcedMaterial &&
+-		feature_helpers::is_weapon_view_model( info.m_model->m_name ) ) {
+-        const int selection = static_cast< int >( g_menu.main.visual_extras.weapon_material.get( ) );
+-        material = g_chams.MaterialFor( selection );
+-		if( material ) {
+-			g_csgo.m_render_view->GetColorModulation( previous_color );
+-			previous_blend = g_csgo.m_render_view->GetBlend( );
+-			old_z_nearer = material->GetFlag( MATERIAL_VAR_ZNEARER );
+-			old_no_fog = material->GetFlag( MATERIAL_VAR_NOFOG );
+-			old_ignore_z = material->GetFlag( MATERIAL_VAR_IGNOREZ );
+-            old_wire = material->GetFlag( MATERIAL_VAR_WIREFRAME );
+-            material->SetFlag( MATERIAL_VAR_WIREFRAME, g_chams.IsWireframe( selection ) );
+-			g_chams.SetupMaterial( material, g_menu.main.visual_extras.weapon_color.get( ), false );
+-			g_chams.SetAlpha( g_menu.main.visual_extras.weapon_blend.get( ) / 100.f );
+-		}
+-	}
++    const bool eligible = g_cl.m_processing && info.m_model && !g_chams.m_running &&
++        g_menu.main.visual_extras.weapon_chams.get( ) && !g_csgo.m_studio_render->m_pForcedMaterial &&
++        feature_helpers::is_weapon_view_model( info.m_model->m_name );
++    const int selection = static_cast< int >( g_menu.main.visual_extras.weapon_material.get( ) );
++    IMaterial* material = eligible ? g_chams.MaterialFor( selection ) : nullptr;
++    auto draw = g_hooks.m_model_render.GetOldMethod< Hooks::DrawModelExecute_t >( IVModelRender::DRAWMODELEXECUTE );
++    if ( !material ) {
++        draw( this, ctx, state, info, bone );
++        return;
++    }
+ 
+-	// do chams.
+-	if( g_chams.DrawModel( ctx, state, info, bone ) ) {
+-		g_hooks.m_model_render.GetOldMethod< Hooks::DrawModelExecute_t >( IVModelRender::DRAWMODELEXECUTE )( this, ctx, state, info, bone );
+-	}
++    const bool overlay = g_menu.main.visual_extras.weapon_layering.get( ) == 1;
++    if ( overlay ) draw( this, ctx, state, info, bone );
+ 
+-	if( material ) {
+-		g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
+-		material->SetFlag( MATERIAL_VAR_ZNEARER, old_z_nearer );
+-		material->SetFlag( MATERIAL_VAR_NOFOG, old_no_fog );
+-		material->SetFlag( MATERIAL_VAR_IGNOREZ, old_ignore_z );
+-        material->SetFlag( MATERIAL_VAR_WIREFRAME, old_wire );
+-		g_csgo.m_render_view->SetColorModulation( previous_color );
+-		g_csgo.m_render_view->SetBlend( previous_blend );
+-	}
+-}
+\ No newline at end of file
++    float previous_color[ 3 ]{};
++    g_csgo.m_render_view->GetColorModulation( previous_color );
++    const float previous_blend = g_csgo.m_render_view->GetBlend( );
++    {
++        ScopedChamFlags flags{ material, g_chams.IsWireframe( selection ), material == g_chams.glow_rim };
++        g_chams.SetupMaterial( material, g_menu.main.visual_extras.weapon_color.get( ), false );
++        const float opacity = overlay ? g_menu.main.visual_extras.weapon_overlay_blend.get( ) :
++            g_menu.main.visual_extras.weapon_blend.get( );
++        g_chams.SetAlpha( opacity / 100.f );
++        draw( this, ctx, state, info, bone );
++        g_csgo.m_studio_render->ForcedMaterialOverride( nullptr );
++    }
++    g_csgo.m_render_view->SetColorModulation( previous_color );
++    g_csgo.m_render_view->SetBlend( previous_blend );
++}
+diff --git a/studiorender.h b/studiorender.h
+index 89b82d1..5518390 100644
+--- a/studiorender.h
++++ b/studiorender.h
+@@ -163,11 +163,23 @@ public:
+ 	};
+ };
+ 
++// Material variable slots follow the Source material interface used by this client.
++class IMaterialVar {
++public:
++    __forceinline void SetVecValue( float x, float y, float z ) {
++        util::get_method< void( __thiscall* )( void*, float, float, float ) >( this, 11 )( this, x, y, z );
++    }
++    __forceinline void GetVecValue( float* out, int count ) {
++        util::get_method< void( __thiscall* )( void*, float*, int ) >( this, 29 )( this, out, count );
++    }
++};
++
+ class IMaterial {
+ public:
+ 	enum indices : size_t {
+ 		GETNAME                 = 0,
+ 		GETTEXTUREGROUPNAME     = 1,
++		FINDVAR                 = 11,
+ 		INCREMENTREFERENCECOUNT = 12,
+ 		ALPHAMODULATE           = 27,
+ 		COLORMODULATE           = 28,
+@@ -183,6 +195,10 @@ public:
+ 		return util::get_method< const char* ( __thiscall* )( void* ) >( this, GETTEXTUREGROUPNAME )( this );
+ 	}
+ 
++    __forceinline IMaterialVar* FindVar( const char* name, bool* found, bool complain = false ) {
++        return util::get_method< IMaterialVar*( __thiscall* )( void*, const char*, bool*, bool ) >( this, FINDVAR )( this, name, found, complain );
++    }
++
+ 	__forceinline void IncrementReferenceCount( ) {
+ 		return util::get_method< void( __thiscall* )( void* ) >( this, INCREMENTREFERENCECOUNT )( this );
+ 	}
