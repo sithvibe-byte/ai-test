@@ -42,7 +42,13 @@ Press **Insert** to open the menu. Choose a section on the left and a tab across
 
 <!-- coderabbit-ai-generated-section:v1:9c6829240a8147eaf368426b2be82538d036a5edc752efee48d589244dac03c4 -->
 
-The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow; enemy chams support shaded and flat materials. The `visual extras` tab includes weapon chams, flat self chams and a proximity-based grenade warning. Player boxes use the supplied fork’s projected collision bounds and outline style; historical skeletons and projectile glow have separate controls. World material settings retain night-mode prop coloring when transparency is disabled. The misc tab includes a 3D hitmarker, matched to local bullet impacts and hurt events in either order.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:900d49c5b8e2ccf2048b1a9f1eb1bf2e8fa9122710a40896e4ab514c6480cfea -->
+
+The `players` tab groups ESP choices in one multiselect. Choose a feature and team under `ESP color` to edit its color; weapon text and icons can be enabled together. Existing configurations are imported, including the original health gradient. The visual settings selector groups enemy, friendly, self chams and glow. Player and weapon chams offer shaded, flat, glow, crystal and two wireframe materials. Self chams default to `legacy`, which preserves the previous flat-self setting. The `visual extras` tab also includes a proximity-based grenade warning. Player boxes use the supplied fork’s projected collision bounds and outline style; historical skeletons and projectile glow have separate controls. World material settings retain night-mode prop coloring when transparency is disabled. The misc tab includes a 3D hitmarker, matched to local bullet impacts and hurt events in either order. The new materials require in-game visual testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -120,7 +126,13 @@ The `skin browser` tab groups weapons, knives, and gloves. Select a category, mo
 
 <!-- coderabbit-ai-generated-section:v1:49233395fd018ba8990c86c957e2a85f3b730d55c9a09404d3c892357b1ac055 -->
 
-The aimbot option `allow lethal below minimum` caps direct and penetration minimums at the target’s health when enabled. Percentage thresholds retain their existing 100 HP scaling cap. Body-only selection excludes head preferences, automatic head preference respects the selected hitboxes, and pelvis and upper-chest scanning includes their centers.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1f777cef2868d03f0e755f71c51f381971137fdb96f350e6719f846f8e7ceab9 -->
+
+The aimbot option `allow lethal below minimum` caps direct and penetration minimums at the target’s health when enabled. Percentage thresholds retain their existing 100 HP scaling cap. Body-only selection excludes head preferences, automatic head preference respects the selected hitboxes, and pelvis and upper-chest scanning includes their centers. Aimbot-selected shots compensate recoil to match hitchance even when the manual `compensate recoil` option is off; untargeted shots still follow that option.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -148,7 +160,13 @@ Multipoint now includes an `arms` option. Enabled capsule multipoints include tw
 
 <!-- coderabbit-ai-generated-section:v1:de1fd461791b3065a3fd38e2b21c8b63057c98bea3aca94d334941ff4a9801a7 -->
 
-The `resolver` override key supports hold or toggle mode. It selects the eligible enemy closest to the crosshair and uses the last horizontal mouse movement to choose the side of the configured body-yaw offset. A mouse movement is needed before the override applies; records update on later network updates. Target priority evaluates all eligible players, and head-target hitchance counts head hits. Enemy animation reconstruction retains its saved records but restores the live player eye angles and poses afterward. These changes need in-game verification.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e2e0983b308af1b9241b48c6e31696f56d17e2b24a1a4d7829888b2c74271b2c -->
+
+The `resolver` override key supports hold or toggle mode. It selects the eligible enemy closest to the crosshair, locks that target while active, and starts at its reported body yaw. Horizontal mouse movement rotates the selected world yaw, shown by an arrow on the target. New animation records use that yaw; the aimbot waits for a matching reconstructed record when the selected yaw changes. The old offset setting remains in saved configurations but is hidden and no longer used. Target priority evaluates all eligible players, and head-target hitchance counts head hits. Enemy animation reconstruction retains its saved records but restores the live player eye angles and poses afterward. These changes need in-game verification.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -204,7 +222,13 @@ The resolver recognizes a recent observed body-yaw update on continuous grounded
 
 <!-- coderabbit-ai-generated-section:v1:1a3792a9753c6c52e45c98b957e482e3044646181f754f8e43af8a248f4f31ba -->
 
-For broken lag compensation, prediction blends the last two turn rates when three recent movement records agree on turn direction. Predicted records are kept separate from saved network records, and an additional jump is inferred only after a recent observed landing. Random fake lag chooses one choke target per sent burst and respects the configured and engine limits. Penetration accounts for heavy armor head damage, uses the forward ray for player clipping, and stops when a wall exit is invalid. These changes require in-game testing.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:477ed86599dc0da8c65f15b82610b1621518ee875d72fca5d4ec435c4882542b -->
+
+For broken lag compensation, prediction blends the last two turn rates when three recent movement records agree on turn direction. Predicted records are kept separate from saved network records, and predicted poses and bones use the same animation state before restoring the live state. A grounded landing does not imply another jump; observed upward airborne velocity is still predicted, so repeated jumps may be underestimated. Random fake lag chooses one choke target per sent burst and respects the configured and engine limits. Penetration accounts for heavy armor head damage, uses the same ray length for target and wall clipping, and stops when a wall exit is invalid. These changes require in-game testing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

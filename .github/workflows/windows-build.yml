@@ -41,6 +41,9 @@ jobs:
           python3 tests/foot_yaw_model_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/aim_alignment_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/resolver_drag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/chams_material_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/menu_contract_test.py "$RUNNER_TEMP/menu-before-redesign.h" "$RUNNER_TEMP/fakelag-upstream/menu.h"
           python3 tests/menu_ui_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
 
@@ -191,6 +194,10 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0032-aimbot-scan-performance.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0033-source-port.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0034-shot-alignment.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0035-materials-mouse-override.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h

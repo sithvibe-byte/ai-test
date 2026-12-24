@@ -8,6 +8,22 @@ inline int mouse_side(int delta, int previous) {
 inline bool better_alignment(float dot, float best) {
     return feature_helpers::is_finite(dot) && dot > best;
 }
+// One mouse count rotates the selected world yaw by a quarter degree.
+// Positive horizontal mouse movement turns Source view yaw clockwise.
+struct yaw_drag {
+    float yaw{};
+    bool valid{};
+    void reset() { yaw = 0.f; valid = false; }
+    bool begin(float initial) {
+        if (!feature_helpers::is_finite(initial)) { reset(); return false; }
+        yaw = std::remainder(initial, 360.f); valid = true; return true;
+    }
+    void move(int delta) {
+        if (!valid || !delta) return;
+        const int bounded = delta < -2048 ? -2048 : delta > 2048 ? 2048 : delta;
+        yaw = std::remainder(yaw - static_cast<float>(bounded) * .25f, 360.f);
+    }
+};
 struct key_state {
     int key{-1}, mode{-1};
     bool previous{}, latched{};

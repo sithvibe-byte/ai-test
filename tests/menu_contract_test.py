@@ -29,6 +29,20 @@ additions = (
 for block in additions:
     assert current.count(block) == 1, 'Expected additive control block missing or duplicated'
     current = current.replace(block, b'', 1)
+# New material choices retain their original first two values and config IDs.
+# The legacy resolver offset remains serialized but is intentionally hidden.
+materials = b'{ XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) }'
+assert current.count(materials) == 3
+current = current.replace(materials, b'{ XOR( "shaded" ), XOR( "flat" ) }')
+current = current.replace(b'\tDropdown chams_friendly_material;\n\tDropdown chams_local_material;\n', b'', 1)
+extra = (
+    b'\t\tchams_friendly_material.setup( XOR( "material" ), XOR( "chams_friendly_material" ), { XOR( "shaded" ), XOR( "flat" ) } );\n\t\tchams_friendly_material.AddShowCallback( callbacks::VisualGroup1 );\n\t\tRegisterElement( &chams_friendly_material, 1 );\n',
+    b'\t\tchams_local_material.setup( XOR( "material" ), XOR( "chams_local_material" ), { XOR( "legacy" ), XOR( "shaded" ), XOR( "flat" ), XOR( "glow" ), XOR( "crystal" ), XOR( "wireframe" ), XOR( "shaded wireframe" ) } );\n\t\tchams_local_material.AddShowCallback( callbacks::VisualGroup2 );\n\t\tRegisterElement( &chams_local_material, 1 );\n',
+    b'\t\toverride_yaw.AddShowCallback( callbacks::NeverShow );\n',
+)
+for block in extra:
+    assert current.count(block) == 1, 'Expected material or legacy override control missing or duplicated'
+    current = current.replace(block, b'', 1)
 current = current.replace(b'SetPosition( 20, 20 );\n\t\tSetSize( 760, 560 );',
                           b'SetPosition( 50, 50 );\n\t\tSetSize( 630, 500 );')
 assert current == previous, 'Menu controls, config identifiers, or callbacks changed'

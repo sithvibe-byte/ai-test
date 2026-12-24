@@ -36,7 +36,7 @@ struct Globals{float m_interval{1.f/64.f};};struct Csgo{Globals globals;Globals*
 struct Config{float get(){return 30.f;}};struct Menu{struct{struct{Config override_yaw;}resolver_extra;}main;}g_menu;
 namespace math{float rad_to_deg(float x){return x*57.2957795f;}void NormalizeAngle(float& x){x=foot_yaw::normalized_yaw(x);}}
 namespace Modes{enum{RESOLVE_BODY,RESOLVE_WALK,RESOLVE_AIR,RESOLVE_STAND,RESOLVE_SHOT};}
-struct Resolver {bool overridden{};int m_mouse_side{1};bool ShouldOverride(Player*){return overridden;}void MatchShot(AimPlayer*,LagRecord*){}float GetAwayAngle(LagRecord*){return 0;}bool PrepareMovementFootYaw(Player*,LagRecord*);void ResolveAngles(Player*,LagRecord*);};
+struct Resolver {bool overridden{};struct {float yaw{30.f};} m_override_yaw;bool ShouldOverride(Player*){return overridden;}void MatchShot(AimPlayer*,LagRecord*){}float GetAwayAngle(LagRecord*){return 0;}bool PrepareMovementFootYaw(Player*,LagRecord*);void ResolveAngles(Player*,LagRecord*);};
 foot_yaw::tags supplied_tags{};bool tags_available{true};
 bool movement_tags(Player*,int sequence,foot_yaw::tags& tags){tags=supplied_tags;return tags_available&&sequence==24;}
 '''

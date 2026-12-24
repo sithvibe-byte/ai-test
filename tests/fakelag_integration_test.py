@@ -28,8 +28,8 @@ struct Globals{float m_interval{1.f/64.f};};struct Cvar{float value{};int GetInt
 struct Csgo{Globals* m_globals{&globals};Cvar* sv_enablebunnyhopping{&bunny};Cvar* sv_jump_impulse{&jump};Cvar* sv_gravity{&gravity};}g_csgo;
 struct Client{int m_arrival_tick{110},m_server_tick{101},m_latency_ticks{2};}g_cl;
 struct Config{bool value{};bool get(){return value;}};struct Menu{struct{struct{Config correct;}aimbot;}main;}g_menu;
-struct Resolver{void ResolveAngles(Player*,LagRecord*){}}g_resolver;
-struct Bones{void setup(Player*,void*,LagRecord* r){r->m_setup=true;r->bone=999;}}g_bones;
+struct Resolver{bool allow{true};bool MatchesOverride(Player*,LagRecord*){return allow;}void ResolveAngles(Player*,LagRecord*){}}g_resolver;
+struct Bones{int built_frame{-1};void setup(Player* p,void*,LagRecord* r){built_frame=p->state.frame;r->m_setup=true;r->bone=999;}}g_bones;
 namespace game{int TIME_TO_TICKS(float t){return int(t*64.f+0.5f);}}
 namespace math{template<class T> void clamp(T&x,T lo,T hi){if(x<lo)x=lo;if(x>hi)x=hi;}float NormalizedAngle(float x){return x;}float rad_to_deg(float x){return x*57.2957795f;}float deg_to_rad(float x){return x*.0174532925f;}}
 struct LagCompensation{LagRecord* StartPrediction(AimPlayer*);void PlayerMove(LagRecord* r){r->m_pred_origin.x+=r->m_pred_velocity.x/64.f;r->m_pred_origin.y+=r->m_pred_velocity.y/64.f;r->m_pred_origin.z+=r->m_pred_velocity.z/64.f;if(r->m_pred_velocity.z>0)r->m_pred_flags&=~FL_ONGROUND;}void AirAccelerate(LagRecord* r,ang_t,float,float side){r->m_pred_velocity.y+=side/1000.f;}void PredictAnimations(CCSGOPlayerAnimState* s,LagRecord* r){s->frame++;r->pose=99;}};
@@ -37,11 +37,13 @@ struct LagCompensation{LagRecord* StartPrediction(AimPlayer*);void PlayerMove(La
 post = r'''
 int main(){
  Player p; AimPlayer a; a.m_player=&p;auto current=std::make_shared<LagRecord>();auto previous=std::make_shared<LagRecord>();current->m_player=&p;current->m_origin={100,0,0};current->m_velocity={100,0,0};current->m_sim_time=100.f/64.f;current->m_tick=100;current->m_flags=FL_ONGROUND;previous->m_player=&p;previous->m_origin={0,0,0};previous->m_velocity={100,0,0};previous->m_sim_time=98.f/64.f;previous->m_flags=FL_ONGROUND;a.m_records={current,previous};LagCompensation lc;
- LagRecord* out=lc.StartPrediction(&a);assert(out==&a.m_predicted_record&&out->m_broke_lc&&current->m_broke_lc);assert(out->m_pred_time>out->m_sim_time&&out->m_pred_origin.z==0.f);assert(out->bone==999&&out->pose==99);assert(current->bone==5&&current->pose==3&&current->m_origin.x==100&&p.state.frame==77);
+ g_resolver.allow=false;assert(!lc.StartPrediction(&a));g_resolver.allow=true;LagRecord* out=lc.StartPrediction(&a);assert(out==&a.m_predicted_record&&out->m_broke_lc&&current->m_broke_lc);assert(out->m_pred_time>out->m_sim_time&&out->m_pred_origin.z==0.f);assert(out->bone==999&&out->pose==99);assert(current->bone==5&&current->pose==3&&current->m_origin.x==100&&p.state.frame==77&&g_bones.built_frame>77);
  const float x=out->m_pred_origin.x;out=lc.StartPrediction(&a);assert(out->m_pred_origin.x==x&&current->bone==5&&current->pose==3);
+ a.m_resolver_anim_valid=true;a.m_resolver_anim_state.frame=7;out=lc.StartPrediction(&a);assert(g_bones.built_frame>7&&a.m_resolver_anim_state.frame==7&&p.state.frame==77);a.m_resolver_anim_valid=false;
  g_cl.m_arrival_tick=103;out=lc.StartPrediction(&a);assert(out->m_pred_time==out->m_sim_time&&out->bone==5&&out->pose==3);
- g_cl.m_arrival_tick=110;previous->m_flags=0;out=lc.StartPrediction(&a);assert(out->m_pred_origin.z>0.f&&current->pose==3);
- current->m_flags=0;previous->m_flags=0;out=lc.StartPrediction(&a);const float ax=out->m_pred_origin.x,ay=out->m_pred_origin.y;out=lc.StartPrediction(&a);assert(out->m_pred_origin.x==ax&&out->m_pred_origin.y==ay);
+ g_cl.m_arrival_tick=110;previous->m_flags=0;out=lc.StartPrediction(&a);assert(out->m_pred_origin.z==0.f&&current->pose==3);
+ current->m_flags=0;previous->m_flags=0;current->m_velocity.z=300.f;out=lc.StartPrediction(&a);assert(out->m_pred_origin.z>0.f);current->m_velocity.z=0.f;
+ out=lc.StartPrediction(&a);const float ax=out->m_pred_origin.x,ay=out->m_pred_origin.y;out=lc.StartPrediction(&a);assert(out->m_pred_origin.x==ax&&out->m_pred_origin.y==ay);
  current->m_origin={1,0,0};assert(!lc.StartPrediction(&a)&&!current->m_broke_lc);a.m_records.clear();assert(!lc.StartPrediction(&a));
 }
 '''
