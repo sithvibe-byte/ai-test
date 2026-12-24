@@ -1,0 +1,28 @@
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -68,7 +68,8 @@
+ 	shot.m_time = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
+ 	shot.m_lat = g_cl.m_latency;
+ 	shot.m_damage = damage;
+-	shot.m_pos = g_cl.m_local->GetShootPosition( );
++    // Aim selection, penetration and hitchance all use this predicted origin.
++	shot.m_pos = g_cl.m_shoot_pos;
+ 
+ 	// increment total shots on this player.
+ 	++data->m_shots;
+@@ -223,8 +224,13 @@
+         backup.restore( target );
+         // These are estimates from the recorded pose, not proof of the server-side cause.
+         if ( !intersects ) {
+-            LogShot( shot, "miss?", trace.m_entity == target ?
+-                "impact before recorded target (possible obstruction)" : "ray missed recorded pose (spread, pose or obstruction)" );
++            if ( trace.m_entity == target && feature_helpers::is_finite( trace_distance ) ) {
++                LogShot( shot, "miss?", tfm::format( "impact before recorded target by %.1f units (possible obstruction)",
++                    trace_distance - impact_distance ) );
++            } else {
++                LogShot( shot, "miss?", trace.m_entity == target ? "invalid recorded target distance" :
++                    "ray missed recorded pose (spread, pose or obstruction)" );
++            }
+             continue;
+         }
+         if ( shot.m_aimed_hitgroup != HITGROUP_HEAD || trace.m_hitgroup != HITGROUP_HEAD ||

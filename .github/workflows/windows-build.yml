@@ -242,6 +242,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0048-taco-accuracy.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0049-impact-diagnostics.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/bone_cache_isolation.h" upstream/bone_cache_isolation.h

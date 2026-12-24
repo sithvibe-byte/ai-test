@@ -13,8 +13,10 @@ pre = r'''
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <memory>
+#include <limits>
 #include <string>
 #include <vector>
 #include "hitscan_math.h"
@@ -28,16 +30,17 @@ struct LagRecord {Player* m_player{};bool m_setup{true};int m_resolver_hypothesi
 struct State : adaptive_resolver::state {int calls{};void add_feedback(unsigned ticket,int movement,int candidate,float yaw,float body,float network,float time,bool hit){++calls;adaptive_resolver::state::add_feedback(ticket,movement,candidate,yaw,body,network,time,hit);}};
 struct AimPlayer {Player* m_player{};unsigned m_resolver_epoch{},m_resolver_ticket{};int m_shots{},m_body_index{},m_missed_shots{};hitscan_math::head_miss_fallback m_head_miss{};State m_resolver_state{};std::deque<float> m_prefer_air,m_prefer_stand;};
 struct Aimbot {std::array<AimPlayer,64> m_players;} g_aimbot;
-struct WeaponInfo {float m_range{1000};};struct Client {Player* m_local{};WeaponInfo* m_weapon_info{};float m_latency{};} g_cl;
+struct WeaponInfo {float m_range{1000};};struct Client {Player* m_local{};WeaponInfo* m_weapon_info{};float m_latency{};vec3_t m_shoot_pos{};} g_cl;
 struct ShotRecord {Player* m_target{};std::shared_ptr<LagRecord> m_record;int m_target_index{};unsigned m_resolver_epoch{},m_resolver_ticket{};int m_aimed_hitgroup{};float m_target_spawn{},m_range{8192},m_time{},m_lat{},m_damage{};vec3_t m_pos{},m_impact_pos{};std::string m_log_target_name;float m_log_fire_time{};bool m_log_waiting{};resolver_feedback::shot_state m_feedback;};
 std::string resolver_player_name(int){return "target";}
 struct Globals {float m_realtime{1};};struct EntityList {Player* target{};template<typename T>T GetClientEntity(int){return target;}};
-struct Ray {Ray(vec3_t,vec3_t){}};struct CGameTrace {Player* m_entity{};vec3_t m_endpos{};int m_hitgroup{};};
-struct EngineTrace {bool hit{};float distance{10.f};Player* target{};void ClipRayToEntity(Ray,int,Player*,CGameTrace* t){if(hit){t->m_entity=target;t->m_hitgroup=HITGROUP_HEAD;t->m_endpos={distance,0,0};}}};
+struct Ray {vec3_t start;Ray(vec3_t a,vec3_t):start(a){}};struct CGameTrace {Player* m_entity{};vec3_t m_endpos{};int m_hitgroup{};};
+struct EngineTrace {bool hit{};float distance{10.f};Player* target{};void ClipRayToEntity(Ray ray,int,Player*,CGameTrace* t){if(hit){t->m_entity=target;t->m_hitgroup=HITGROUP_HEAD;t->m_endpos=ray.start+vec3_t{distance,0,0};}}};
 struct Csgo {Globals* m_globals{};EntityList* m_entlist{};EngineTrace* m_engine_trace{};} g_csgo;
 struct Config {int value{};int get(){return value;}};struct Menu {struct {struct {Config mode;} config;} main;} g_menu;
 struct BackupRecord {void store(Player*){}void restore(Player*){}};
 namespace game {float TICKS_TO_TIME(int n){return n/64.f;}}
+namespace tfm {std::string format(const char* fmt,float value){char text[128];std::snprintf(text,sizeof(text),fmt,value);return text;}}
 struct Shots {std::deque<ShotRecord> m_shots;std::vector<std::string> logs;void OnShotFire(Player*,float,int,LagRecord*);void Process();void LogShot(const ShotRecord&,const char* outcome,const std::string& detail){logs.push_back(std::string(outcome)+" "+detail);}};
 '''
 post = r'''
@@ -45,6 +48,12 @@ int main(){
  Player local,target;WeaponInfo weapon;Globals globals;EntityList entities;EngineTrace trace;
  g_cl={&local,&weapon,0};g_csgo={&globals,&entities,&trace};entities.target=&target;trace.target=&target;
  auto& data=g_aimbot.m_players[0];data.m_player=&target;LagRecord record;record.m_player=&target;Shots shots;
+ // The recorded origin must match the one used to scan and calculate hitchance.
+ g_cl.m_shoot_pos={12,3,4};shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);
+ assert(shots.m_shots.front().m_pos.x==12&&shots.m_shots.front().m_pos.y==3&&shots.m_shots.front().m_pos.z==4);
+ trace.hit=true;trace.distance=60;shots.m_shots.front().m_impact_pos={62,3,4};assert(shots.m_shots.front().m_feedback.note_impact(0));shots.Process();
+ assert(shots.logs.back().find("10.0 units")!=std::string::npos&&data.m_resolver_state.calls==0);
+ shots.m_shots.clear();data.m_shots=0;data.m_resolver_ticket=0;data.m_head_miss.consume();g_cl.m_shoot_pos={};trace.hit=false;trace.distance=10;
  auto impact=[&](){auto& s=shots.m_shots.front();s.m_impact_pos={50,0,0};assert(s.m_feedback.note_impact(0));};
  shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(data.m_head_miss.pending()&&data.m_resolver_state.calls==0);
  const unsigned first=data.m_head_miss.ticket;data.m_head_miss.hurt(first);assert(!data.m_head_miss.pending());
@@ -57,7 +66,11 @@ int main(){
  shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);assert(shots.m_shots.front().m_feedback.note_impact(0));shots.Process();assert(!data.m_head_miss.pending());
  // No impact is reported as pending once; a later impact is still processed.
  shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);auto& delayed=shots.m_shots.front();globals.m_realtime=2.f;const auto count=shots.logs.size();shots.Process();assert(shots.logs.size()==count+1&&shots.logs.back().find("pending")!=std::string::npos);shots.Process();assert(shots.logs.size()==count+1);delayed.m_impact_pos={50,0,0};assert(delayed.m_feedback.note_impact(2.f));globals.m_realtime=2.3f;shots.Process();assert(shots.logs.back().find("possible resolver / pose")!=std::string::npos);
- trace.distance=60.f;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(shots.logs.back().find("possible obstruction")!=std::string::npos);
+ const int calls_before_obstruction=data.m_resolver_state.calls;
+ trace.distance=60.f;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(shots.logs.back().find("10.0 units")!=std::string::npos&&shots.logs.back().find("possible obstruction")!=std::string::npos&&data.m_resolver_state.calls==calls_before_obstruction);
+ // Preserve the 4-unit tolerance at the impact boundary.
+ trace.distance=54.f;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(data.m_resolver_state.calls==calls_before_obstruction+1);
+ trace.distance=std::numeric_limits<float>::quiet_NaN();shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(shots.logs.back().find("invalid recorded target distance")!=std::string::npos&&data.m_resolver_state.calls==calls_before_obstruction+1);
  trace.hit=false;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(shots.logs.back().find("spread, pose or obstruction")!=std::string::npos);
  // Actual miss processing must change the real resolver after earlier hits.
  data.m_resolver_state.clear();data.m_resolver_ticket=10;record.m_sim_time=50.f;record.m_network_yaw=70.f;record.m_body=0.f;record.m_eye_angles.y=0.f;record.m_resolver_context=adaptive_resolver::standing;record.m_resolver_hypothesis=adaptive_resolver::body;trace.hit=true;trace.distance=10.f;
