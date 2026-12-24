@@ -26,7 +26,7 @@ constexpr int HITGROUP_GENERIC=0,ZEUS=31;
 struct vec3_t {float x{},y{},z{};bool operator==(const vec3_t& b)const{return x==b.x&&y==b.y&&z==b.z;}};
 enum HitscanMode:int{NORMAL=0,LETHAL=1,LETHAL2=3,PREFER=4,BODY_PREFERENCE=5};
 struct HitscanBox_t{int m_index;HitscanMode m_mode;};
-struct HitscanData_t{float m_damage{};vec3_t m_pos{};int m_hitgroup{};};
+struct HitscanData_t{float m_damage{};vec3_t m_pos{};int m_hitgroup{};bool m_can_pen{};float m_direct_threshold{},m_penetration_threshold{};};
 struct Player {int health{100};int m_iHealth(){return health;}};
 struct LagRecord {bool m_setup{true},cache_result{true};Player* m_player{};void* m_bones{};bool cache(){return cache_result;}};
 struct Config {float value{};float get(){return value;}};
@@ -39,7 +39,7 @@ struct AimPlayer {
   ++setup_calls;points.clear();group=index+1;if(scenario==11 && index==2)return false;
   for(int i=0;i<3;++i){points.push_back({float(index*10+i),0,0});}return true;
  }
- bool Baseline(vec3_t&,float&,int&,LagRecord*);bool GetBestAimPosition(vec3_t&,float&,int&,LagRecord*);
+ bool Baseline(vec3_t&,float&,int&,LagRecord*);bool GetBestAimPosition(vec3_t&,float&,int&,LagRecord*,HitscanData_t* = nullptr);
 };
 namespace penetration {
  struct PenetrationInput_t {Player *m_from{},*m_target{};vec3_t m_pos{};float m_damage{},m_damage_pen{};bool m_can_pen{};};

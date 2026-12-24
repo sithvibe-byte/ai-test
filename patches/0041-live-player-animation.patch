@@ -1,0 +1,98 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 8801a32..8b17c5a 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -2,6 +2,7 @@
+ #include "multipoint_math.h"
+ #include "hitscan_math.h"
+ #include "hitchance_math.h"
++#include "bone_cache_isolation.h"
+ 
+ Aimbot g_aimbot{ };;
+ 
+@@ -10,6 +11,14 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 	if ( !state )
+ 		return;
+ 
++    animation_reconstruction::scoped_flag reconstructing{ animation_reconstruction::historical_active( ) };
++    auto& cache = m_player->m_BoneCache( );
++    auto& accessor = m_player->m_BoneAccessor( );
++    bone_cache_isolation::snapshot< BoneArray, ulong_t > render_cache(
++        cache.m_pCachedBones, cache.m_CachedBoneCount, accessor.m_pBones,
++        accessor.m_ReadableBones, accessor.m_WritableBones,
++        m_player->m_iMostRecentModelBoneCounter( ), m_player->m_flLastBoneSetupTime( ) );
++
+     // Reconstruct on a private historical state and restore the engine's live state.
+     animation_reconstruction::scoped_state< CCSGOPlayerAnimState > animation_guard( *state, m_resolver_anim_state, m_resolver_anim_valid );
+ 
+@@ -196,6 +205,11 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+     m_player->SetAbsAngles( backup.m_abs_angles );
+ 	m_player->SetAnimLayers( backup.m_layers );
+ 	m_player->m_iEFlags( ) = backup.m_eflags;
++    if ( !render_cache.restore( cache.m_pCachedBones, cache.m_CachedBoneCount, accessor.m_pBones,
++         accessor.m_ReadableBones, accessor.m_WritableBones,
++         m_player->m_iMostRecentModelBoneCounter( ), m_player->m_flLastBoneSetupTime( ) ) ) {
++        m_player->InvalidateBoneCache( );
++    }
+ 
+ 	// restore globals.
+ 	g_csgo.m_globals->m_curtime = curtime;
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+index 0abf95f..9862a10 100644
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include "animation_reconstruction.h"
+ #include "feature_helpers.h"
+ 
+ LagCompensation g_lagcomp{};;
+@@ -389,6 +390,7 @@ void LagCompensation::AirAccelerate( LagRecord* record, ang_t angle, float fmove
+ }
+ 
+ void LagCompensation::PredictAnimations( CCSGOPlayerAnimState* state, LagRecord* record ) {
++    animation_reconstruction::scoped_flag reconstructing{ animation_reconstruction::historical_active( ) };
+ 	struct AnimBackup_t {
+ 		float  curtime;
+ 		float  frametime;
+diff --git a/lagrecord.h b/lagrecord.h
+index eb7acca..eedd027 100644
+--- a/lagrecord.h
++++ b/lagrecord.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "bone_cache_isolation.h"
++#include "animation_reconstruction.h"
+ 
+ // pre-declare.
+ class LagRecord;
+@@ -200,6 +201,7 @@ public:
+ 	// Install a record only after the engine has made the hitbox cache current.
+ 	__forceinline bool cache( ) {
+ 		if ( !g_csgo.m_globals ) return false;
++        animation_reconstruction::scoped_flag reconstructing{ animation_reconstruction::historical_active( ) };
+ 		return bone_cache_isolation::install_record( m_player, m_setup, m_bones,
+ 			m_pred_origin, m_mins, m_maxs, m_abs_ang, g_csgo.m_globals->m_curtime, BONE_USED_BY_HITBOX );
+ 	}
+diff --git a/player.cpp b/player.cpp
+index ba89cf4..f615285 100644
+--- a/player.cpp
++++ b/player.cpp
+@@ -1,9 +1,14 @@
+ #include "includes.h"
++#include "animation_reconstruction.h"
+ 
+ void Hooks::DoExtraBoneProcessing( int a2, int a3, int a4, int a5, int a6, int a7 ) {
+-
+-	// server does not call this.
+-	return;
++    Player* player = reinterpret_cast< Player* >( this );
++    if ( !player || !g_csgo.m_engine || g_bones.m_running || animation_reconstruction::historical_active( ) ) return;
++    const int index = player->index( );
++    // Keep the existing local-player and reconstructed-bone behavior.
++    if ( index < 1 || index > 64 || index == g_csgo.m_engine->GetLocalPlayer( ) ) return;
++    const auto original = g_hooks.m_player[ index - 1 ].GetOldMethod< Hooks::DoExtraBoneProcessing_t >( Player::DOEXTRABONEPROCESSING );
++    if ( original ) original( this, a2, a3, a4, a5, a6, a7 );
+ }
+ 
+ void Hooks::BuildTransformations( int a2, int a3, int a4, int a5, int a6, int a7 ) {

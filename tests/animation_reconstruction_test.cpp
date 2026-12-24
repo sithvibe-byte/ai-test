@@ -2,6 +2,14 @@
 #include <cassert>
 struct State { int frame; float yaw; };
 int main() {
+    bool reconstructing=false;
+    {
+        animation_reconstruction::scoped_flag outer(reconstructing);
+        assert(reconstructing);
+        { animation_reconstruction::scoped_flag inner(reconstructing); assert(reconstructing); }
+        assert(reconstructing);
+    }
+    assert(!reconstructing);
     State live{10,30.f}, saved{}; bool valid=false;
     {
         animation_reconstruction::scoped_state<State> guard(live,saved,valid);

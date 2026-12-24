@@ -248,7 +248,13 @@ The resolver also considers a guarded layer-based lean and movement-weight offse
 
 <!-- coderabbit-ai-generated-section:v1:9a9ff7035d40b4783598416498510dbc9ebb4e821150c00dd4d6584c84d08296 -->
 
-Enemy rendering uses normal client interpolation and animation updates. Player backups restore the saved interpolated position, and historical bone builds preserve the live render cache or invalidate it for rebuilding if the cache changes. Hit tests prepare the engine bone cache before installing a historical record and restore the saved cache metadata afterward. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live behavior and resolver accuracy still require in-game verification.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:328a4461f4d69f2dd2e1d4ca4ae5f71fb6c9939eb9ba4c787de52f253b248fd4 -->
+
+Remote players use normal client interpolation and live bone processing. Historical animation reconstruction and bone builds preserve the live render cache or invalidate it for rebuilding if the cache changes. Hit tests prepare the engine bone cache before installing a historical record and restore the saved cache metadata afterward. Resolver animation reconstruction uses a separate per-player state and stops at dormancy boundaries; predicted records retain their own bones. Restart the game before testing if a previous build disabled interpolation. Live movement, rubber banding and resolver accuracy still require in-game verification.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -296,7 +302,19 @@ The patch also fixes standing resolver feedback, prediction input guards and the
 
 <!-- coderabbit-ai-generated-section:v1:a3ca00bdcbf93c3885e8aaba2f5378199986a95b3235ec9ca5dd73ae1e537ddc -->
 
-Spread sampling uses the game's seed range and considers every pellet in each shot, including patterned shotgun pellets when supported by the client. Hitchance counts a shot when at least one pellet hits the target; head targets require a head hit. It does not guarantee damage. These changes need testing in the target game build.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:86490db400e60ef736b669eeae882c919d945389a3adf3b314879969dfa7c9b4 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:405705f804332ce25eb419f59d75701b54237d69d7ca5996084e431c7a6ebaf5 -->
+
+Spread sampling uses the game's seed range and considers every pellet in each shot, including patterned shotgun pellets when supported by the client. Hitchance counts a shot when at least one pellet hits the target; head targets require a head hit. Qualifying spread rays for both visible and covered targets must pass the damage simulation using the selected point's thresholds and penetration setting. Sampling can take longer and remains an estimate, not a damage guarantee. These changes need testing in the target game build.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 

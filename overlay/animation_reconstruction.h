@@ -1,6 +1,18 @@
 #pragma once
 
 namespace animation_reconstruction {
+// Historical work must not change live bone-processing behavior on this thread.
+inline bool& historical_active() { static thread_local bool active{}; return active; }
+// Mark temporary historical work without changing nested or prior state.
+class scoped_flag {
+    bool& flag_;
+    bool previous_;
+public:
+    explicit scoped_flag(bool& flag) : flag_(flag), previous_(flag) { flag_ = true; }
+    scoped_flag(const scoped_flag&) = delete;
+    scoped_flag& operator=(const scoped_flag&) = delete;
+    ~scoped_flag() { flag_ = previous_; }
+};
 // Keep reconstructed history separate from the engine's live rendering state.
 template <typename State>
 class scoped_state {

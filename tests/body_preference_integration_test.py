@@ -26,7 +26,7 @@ enum { HITBOX_HEAD=1,HITBOX_BODY,HITBOX_PELVIS,HITBOX_CHEST,HITBOX_THORAX,HITBOX
 enum HitscanMode:int { NORMAL=0,LETHAL=1,LETHAL2=3,PREFER=4,BODY_PREFERENCE=5 };
 struct HitscanBox_t {int m_index; HitscanMode m_mode;};
 struct vec3_t {float x{},y{},z{}; bool operator==(const vec3_t& b)const{return x==b.x&&y==b.y&&z==b.z;} float length_2d()const{return x;}};
-struct HitscanData_t {float m_damage{}; vec3_t m_pos{}; int m_hitgroup{};};
+struct HitscanData_t {float m_damage{}; vec3_t m_pos{}; int m_hitgroup{}; bool m_can_pen{}; float m_direct_threshold{},m_penetration_threshold{};};
 struct Player {int m_iHealth(){return 100;}};
 namespace Resolver {enum Modes {RESOLVE_NONE,RESOLVE_WALK};}
 namespace math {float NormalizedAngle(float x){return x;}}
@@ -36,15 +36,15 @@ struct Multi {bool active[5]{}; bool get(int i){return active[i];} std::vector<s
 struct Menu {struct {struct {Multi hitbox,hitbox_history,baim1,baim2; Config baim_hp,baim_key,lethal_min_damage,minimal_damage,minimal_damage_hp,penetrate_minimal_damage,penetrate_minimal_damage_hp,penetrate;} aimbot;} main;} g_menu;
 struct Client {int m_weapon_id{};Player* m_local{};} g_cl;
 struct Input {bool GetKeyState(float){return false;}} g_input;
-bool block_body{};
+bool block_body{},through_wall{};float body_damage{30.f};
 struct AimPlayer {Player* m_player{};std::vector<HitscanBox_t> m_hitboxes;std::deque<float> m_prefer_stand,m_prefer_air;
- HITBOX_DECLARATION bool GetBestAimPosition(vec3_t&,float&,int&,LagRecord*);
+ HITBOX_DECLARATION bool GetBestAimPosition(vec3_t&,float&,int&,LagRecord*,HitscanData_t* = nullptr);
  bool SetupHitboxPoints(LagRecord*,void*,int index,std::vector<vec3_t>& points,int& group){points={{float(index),0,0}};group=index;return true;}
 };
 namespace penetration {
  struct PenetrationInput_t {Player *m_from{},*m_target{};vec3_t m_pos{};float m_damage{},m_damage_pen{};bool m_can_pen{};};
  struct PenetrationOutput_t {Player* m_target{};float m_damage{};int m_hitgroup{-1};bool m_pen{};};
- bool run(PenetrationInput_t* in,PenetrationOutput_t* out){int index=int(in->m_pos.x);if(block_body && index!=HITBOX_HEAD)return false;out->m_target=in->m_target;out->m_hitgroup=index;out->m_damage=index==HITBOX_HEAD?100.f:30.f;return out->m_damage>=in->m_damage;}
+ bool run(PenetrationInput_t* in,PenetrationOutput_t* out){int index=int(in->m_pos.x);if(block_body && index!=HITBOX_HEAD)return false;out->m_target=in->m_target;out->m_hitgroup=index;out->m_damage=index==HITBOX_HEAD?100.f:body_damage;out->m_pen=through_wall;return out->m_damage>=(out->m_pen?in->m_damage_pen:in->m_damage);}
 }
 '''.replace('HITBOX_DECLARATION', declaration.group())
 post = r'''
@@ -63,6 +63,12 @@ int main(){
  cfg.hitbox_history.active[0]=true;check(true,true,HITBOX_HEAD);
  cfg.hitbox_history.active[2]=true;check(true,true,HITBOX_BODY);
  cfg.baim2.active[0]=true;check(false,true,HITBOX_BODY);
+ cfg.baim2.active[0]=false;cfg.hitbox.active[0]=false;cfg.hitbox.active[1]=false;cfg.hitbox.active[2]=true;
+ cfg.baim1.active[1]=true;cfg.penetrate.value=1;body_damage=120.f;through_wall=true;HitscanData_t selected;
+ a.SetupHitboxes(&record,false,false);assert(a.GetBestAimPosition(pos,damage,group,&record,&selected));
+ assert(group==HITBOX_BODY&&selected.m_can_pen&&selected.m_direct_threshold==100.f&&selected.m_penetration_threshold==100.f);
+ through_wall=false;cfg.penetrate.value=0;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&!selected.m_can_pen);
+
 }
 '''
 with tempfile.TemporaryDirectory(prefix='body-preference-') as tmp:

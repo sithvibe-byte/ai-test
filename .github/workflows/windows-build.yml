@@ -39,9 +39,13 @@ jobs:
           cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
           python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/live_player_animation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/animation_state_isolation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/historical_bone_guard_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_model_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_performance_integration_test.py "$RUNNER_TEMP/aimbot-baseline" "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/body_preference_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/penetration_hitchance_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_debug_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/head_miss_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -210,6 +214,10 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0038-layer-desync-candidates.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0039-visual-chams-skin-overlay.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0040-penetration-hitchance.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0041-live-player-animation.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h

@@ -1,0 +1,174 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index 221dc8c..96e7b71 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -584,11 +584,12 @@ void Aimbot::think( ) {
+ }
+ 
+ void Aimbot::find( ) {
+-	struct BestTarget_t { Player *player; vec3_t pos; float damage; int hitgroup; LagRecord *record; };
++	struct BestTarget_t { Player *player; vec3_t pos; float damage; int hitgroup; LagRecord *record; HitscanData_t scan; };
+ 
+ 	vec3_t       tmp_pos;
+ 	float        tmp_damage;
+ 	int          tmp_hitgroup{};
++	HitscanData_t tmp_scan;
+ 	BestTarget_t best;
+ 	best.player = nullptr;
+ 	best.damage = -1.f;
+@@ -622,7 +623,7 @@ void Aimbot::find( ) {
+ 				continue;
+ 
+ 			// rip something went wrong..
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, front ) && SelectTarget( front, tmp_pos, tmp_damage ) ) {
++			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, front, &tmp_scan ) && SelectTarget( front, tmp_pos, tmp_damage ) ) {
+ 
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+@@ -630,6 +631,7 @@ void Aimbot::find( ) {
+ 				best.damage = tmp_damage;
+ 				best.hitgroup = tmp_hitgroup;
+ 				best.record = front;
++				best.scan = tmp_scan;
+ 			}
+ 		}
+ 
+@@ -645,13 +647,14 @@ void Aimbot::find( ) {
+ 				continue;
+ 
+ 			// try to select best record as target.
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, ideal ) && SelectTarget( ideal, tmp_pos, tmp_damage ) ) {
++			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, ideal, &tmp_scan ) && SelectTarget( ideal, tmp_pos, tmp_damage ) ) {
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+ 				best.damage = tmp_damage;
+ 				best.hitgroup = tmp_hitgroup;
+ 				best.record = ideal;
++				best.scan = tmp_scan;
+ 			}
+ 
+ 			LagRecord *last = g_resolver.FindLastRecord( t );
+@@ -663,13 +666,14 @@ void Aimbot::find( ) {
+ 				continue;
+ 
+ 			// rip something went wrong..
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, last ) && SelectTarget( last, tmp_pos, tmp_damage ) ) {
++			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, last, &tmp_scan ) && SelectTarget( last, tmp_pos, tmp_damage ) ) {
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+ 				best.damage = tmp_damage;
+ 				best.hitgroup = tmp_hitgroup;
+ 				best.record = last;
++				best.scan = tmp_scan;
+ 			}
+ 		}
+ 	}
+@@ -697,7 +701,7 @@ void Aimbot::find( ) {
+ 		m_stop = !( g_cl.m_buttons & IN_JUMP );
+ 
+ 		bool on = g_menu.main.aimbot.hitchance.get( ) && g_menu.main.config.mode.get( ) == 0;
+-		bool hit = on && CheckHitchance( m_target, m_angle, best.hitgroup );
++		bool hit = on && CheckHitchance( m_target, m_angle, best.hitgroup, best.scan );
+ 
+ 		// if we can scope.
+ 		bool can_scope = !g_cl.m_local->m_bIsScoped( ) && ( g_cl.m_weapon_id == AUG || g_cl.m_weapon_id == SG553 || g_cl.m_weapon_type == WEAPONTYPE_SNIPER_RIFLE );
+@@ -728,7 +732,7 @@ void Aimbot::find( ) {
+ 	}
+ }
+ 
+-bool Aimbot::CheckHitchance( Player *player, const ang_t &angle, int hitgroup ) {
++bool Aimbot::CheckHitchance( Player *player, const ang_t &angle, int hitgroup, const HitscanData_t &selected ) {
+ 	constexpr unsigned SEED_COUNT = hitchance_math::seed_count;
+ 
+ 	vec3_t     start{ g_cl.m_shoot_pos }, end, fwd, right, up, dir;
+@@ -764,6 +768,17 @@ bool Aimbot::CheckHitchance( Player *player, const ang_t &angle, int hitgroup )
+ 			g_csgo.m_engine_trace->ClipRayToEntity( Ray( start, end ), CS_MASK_SHOOT | CONTENTS_HITBOX, player, &tr );
+ 			if ( tr.m_entity == player && game::IsValidHitgroup( tr.m_hitgroup ) &&
+ 				hitchance_math::accepts_hitgroup( hitgroup, tr.m_hitgroup, HITGROUP_HEAD ) ) {
++                penetration::PenetrationInput_t in{};
++                penetration::PenetrationOutput_t out{};
++                in.m_from = g_cl.m_local;
++                in.m_target = player;
++                in.m_pos = end;
++                in.m_damage = selected.m_direct_threshold;
++                in.m_damage_pen = selected.m_penetration_threshold;
++                in.m_can_pen = selected.m_can_pen;
++                if ( !penetration::run( &in, &out ) || out.m_target != player ||
++                     ( g_cl.m_weapon_id == ZEUS ? out.m_hitgroup != HITGROUP_GENERIC : !game::IsValidHitgroup( out.m_hitgroup ) ) ||
++                     !hitchance_math::accepts_hitgroup( hitgroup, out.m_hitgroup, HITGROUP_HEAD ) ) continue;
+ 				++total_hits;
+ 				break;
+ 			}
+@@ -1003,7 +1018,7 @@ bool AimPlayer::SetupHitboxPoints( LagRecord *record, BoneArray *bones, int inde
+ 	return true;
+ }
+ 
+-bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, LagRecord *record ) {
++bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, LagRecord *record, HitscanData_t *selected ) {
+     if ( !record || !record->m_setup || !m_player || record->m_player != m_player ) return false;
+ 	bool                  done, pen;
+ 	float                 dmg, pendmg;
+@@ -1132,6 +1147,9 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 						scan.m_damage = out.m_damage;
+ 						scan.m_pos = point;
+ 						scan.m_hitgroup = out.m_hitgroup;
++                        scan.m_can_pen = in.m_can_pen;
++                        scan.m_direct_threshold = in.m_damage;
++                        scan.m_penetration_threshold = in.m_damage_pen;
+ 
+ 						// if the first point is lethal
+ 						// screw the other ones.
+@@ -1146,6 +1164,9 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 					scan.m_damage = out.m_damage;
+ 					scan.m_pos = point;
+ 					scan.m_hitgroup = out.m_hitgroup;
++                        scan.m_can_pen = in.m_can_pen;
++                        scan.m_direct_threshold = in.m_damage;
++                        scan.m_penetration_threshold = in.m_damage_pen;
+ 					break;
+ 				}
+ 			}
+@@ -1162,6 +1183,7 @@ bool AimPlayer::GetBestAimPosition( vec3_t &aim, float &damage, int &hitgroup, L
+ 		aim = scan.m_pos;
+ 		damage = scan.m_damage;
+ 		hitgroup = scan.m_hitgroup;
++        if ( selected ) *selected = scan;
+ 		return true;
+ 	}
+ 
+diff --git a/aimbot.h b/aimbot.h
+index cf0f30a..97f9404 100644
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -26,8 +26,10 @@ struct HitscanData_t {
+ 	float  m_damage;
+ 	vec3_t m_pos;
+ 	int m_hitgroup;
++    bool m_can_pen;
++    float m_direct_threshold, m_penetration_threshold;
+ 
+-	__forceinline HitscanData_t( ) : m_damage{ 0.f }, m_pos{}, m_hitgroup{} {}
++	__forceinline HitscanData_t( ) : m_damage{ 0.f }, m_pos{}, m_hitgroup{}, m_can_pen{}, m_direct_threshold{}, m_penetration_threshold{} {}
+ };
+ 
+ struct HitscanBox_t {
+@@ -78,7 +80,7 @@ public:
+ 		int hitgroup{};
+ 		return SetupHitboxPoints( record, bones, index, points, hitgroup );
+ 	}
+-	bool GetBestAimPosition( vec3_t& aim, float& damage, int& hitgroup, LagRecord* record );
++	bool GetBestAimPosition( vec3_t& aim, float& damage, int& hitgroup, LagRecord* record, HitscanData_t* selected = nullptr );
+ 
+ public:
+ 	void reset( ) {
+@@ -196,7 +198,7 @@ public:
+ 	void StripAttack( );
+ 	void think( );
+ 	void find( );
+-	bool CheckHitchance( Player* player, const ang_t& angle, int hitgroup );
++	bool CheckHitchance( Player* player, const ang_t& angle, int hitgroup, const HitscanData_t& selected );
+ 	bool SelectTarget( LagRecord* record, const vec3_t& aim, float damage );
+ 	void apply( );
+ 
