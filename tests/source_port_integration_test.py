@@ -131,9 +131,10 @@ struct Entity{bool player{},local{},enemy{};int id{1};const char* name{};bool Is
 struct Player:Entity{bool m_bIsLocalPlayer(){return local;}int index(){return id;}bool enemy(Player*){return Entity::enemy;}};
 struct GlowObjectDefinition_t{Entity* m_entity{};vec3_t m_color{};float m_alpha{};bool m_render_occluded{},m_render_unoccluded{},m_render_full_bloom{};};
 struct Objects{std::vector<GlowObjectDefinition_t> values;int Count(){return static_cast<int>(values.size());}GlowObjectDefinition_t&operator[](int i){return values[static_cast<std::size_t>(i)];}};struct Glow{Objects m_object_definitions;};
-struct Csgo{Glow* m_glow{};}g_csgo;struct Client{Player* m_local{};}g_cl;
+struct Csgo{Glow* m_glow{};}g_csgo;struct Client{Player* m_local{};bool m_processing{true};}g_cl;
 struct Flag{bool value{};bool get(){return value;}};struct Group{bool get(int){return true;}};struct Slider{float value{50};float get(){return value;}};struct Picker{Color get(){return {};}};
-struct Menu{struct{struct{Group glow;Slider glow_blend,projectile_glow_blend;Flag projectile_glow;Picker glow_enemy,glow_friendly,projectile_glow_color;}players;}main;}g_menu;
+struct Menu{struct{struct{Group glow;Slider glow_blend,projectile_glow_blend;Flag projectile_glow,glow_target;Picker glow_enemy,glow_friendly,glow_target_color,projectile_glow_color;}players;}main;}g_menu;
+struct Aimbot{Player* m_target{};}g_aimbot;
 struct Visuals{std::array<float,64>m_opacities{};void RenderGlow();};
 '''
 glow_post = r'''

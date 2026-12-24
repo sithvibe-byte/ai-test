@@ -30,7 +30,8 @@ struct HitscanData_t{float m_damage{};vec3_t m_pos{};int m_hitgroup{};bool m_can
 struct Player {int health{100};int m_iHealth(){return health;}};
 struct LagRecord {bool m_setup{true},cache_result{true};Player* m_player{};void* m_bones{};bool cache(){return cache_result;}};
 struct Config {float value{};float get(){return value;}};
-struct Menu {struct {struct {Config lethal_min_damage,minimal_damage,minimal_damage_hp,penetrate_minimal_damage,penetrate_minimal_damage_hp,penetrate;}aimbot;}main;}g_menu;
+struct AimbotOverride { bool m_damage_override{}; } g_aimbot;
+struct Menu {struct {struct {Config lethal_min_damage,minimal_damage,minimal_damage_hp,penetrate_minimal_damage,penetrate_minimal_damage_hp,penetrate,damage_override_amount;}aimbot;}main;}g_menu;
 struct Client {int m_weapon_id{};Player* m_local{};}g_cl;
 int scenario{}, setup_calls{}, traces{};
 struct AimPlayer {

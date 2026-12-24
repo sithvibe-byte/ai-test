@@ -1,0 +1,264 @@
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -1078,6 +1078,8 @@
+             g_menu.main.aimbot.minimal_damage_hp.get( ), hp, allow_lethal );
+         pendmg = hitscan_math::minimum_damage( g_menu.main.aimbot.penetrate_minimal_damage.get( ),
+             g_menu.main.aimbot.penetrate_minimal_damage_hp.get( ), hp, allow_lethal );
++        if ( g_aimbot.m_damage_override )
++            dmg = pendmg = std::min( g_menu.main.aimbot.damage_override_amount.get( ), static_cast< float >( hp ) );
+ 		pen = g_menu.main.aimbot.penetrate.get( );
+ 	}
+ 
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -143,6 +143,7 @@
+ 	float m_best_height;
+ 	
+ 	unsigned m_body_preference_shots{};
++	bool m_damage_override{};
+ 
+ 	// found target stuff.
+ 	Player*    m_target;
+--- a/callbacks.cpp
++++ b/callbacks.cpp
+@@ -161,6 +161,10 @@
+ 	g_visuals.m_thirdperson = !g_visuals.m_thirdperson;
+ }
+ 
++void callbacks::ToggleDamageOverride( ) {
++	g_aimbot.m_damage_override = !g_aimbot.m_damage_override;
++}
++
+ void callbacks::ToggleFakeLatency( ) {
+ 	g_aimbot.m_fake_latency = !g_aimbot.m_fake_latency;
+ }
+--- a/callbacks.h
++++ b/callbacks.h
+@@ -28,6 +28,7 @@
+ 	void ForceFullUpdate( );
+ 	void ToggleThirdPerson( );
+ 	void ToggleFakeLatency( );
++	void ToggleDamageOverride( );
+     void ToggleKillfeed( );
+ 	void SaveHotkeys( );
+ 	void ConfigLoad1( );
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -660,7 +660,7 @@
+ }
+ 
+ void HVH::UpdateTwist( ) {
+-	if( !g_menu.main.antiaim.enable.get( ) || ( !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && !g_menu.main.twist.standing_twist.get( ) && !g_menu.main.twist.gk_moving_jitter.get( ) ) ||
++	if( !g_menu.main.antiaim.enable.get( ) || ( !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && !g_menu.main.twist.raxt_moving_twist.get( ) && !g_menu.main.twist.standing_twist.get( ) && !g_menu.main.twist.gk_moving_jitter.get( ) ) ||
+ 		!g_cl.m_processing || !g_cl.m_local || !g_cl.m_cmd || !g_csgo.m_globals ) {
+ 		m_twist.valid = false;
+         m_gk_twist.valid = false;
+@@ -923,8 +923,26 @@
+ 
+     const bool manual_direction = g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none;
+     const bool real_yaw = !g_menu.main.antiaim.fake_yaw.get( ) || !*g_cl.m_packet || !*g_cl.m_final_packet;
++    // Raxt's walk twist adapted to this client's estimated feet and update delta.
++    if ( g_menu.main.twist.raxt_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 &&
++         g_menu.main.antiaim.fake_yaw.get( ) && real_yaw && !manual_direction && !g_cl.m_lag ) {
++        const int command = g_cl.m_cmd->m_command_number;
++        const float spawn = g_cl.m_local->m_flSpawnTime( );
++        float yaw{};
++        bool selected = twist_math::replay_choice( m_twist, command, g_cl.m_local, spawn, yaw );
++        CCSGOPlayerAnimState* state = g_cl.m_local->m_PlayerAnimState( );
++        if ( !selected && state && state->m_ground && state->m_speed > .1f &&
++             twist_math::previous_command( m_twist, command, g_cl.m_local, spawn ) &&
++             twist_math::raxt_walk_yaw( g_cl.m_cmd->m_view_angles.y, g_cl.m_abs_yaw, m_twist.prediction,
++                 state->m_walk_run_transition, state->m_update_delta, g_menu.main.twist.raxt_twist_range.get( ),
++                 g_menu.main.twist.raxt_twist_tilt.get( ), yaw ) ) {
++            twist_math::remember_choice( m_twist, command, yaw );
++            selected = true;
++        }
++        if ( selected ) g_cl.m_cmd->m_view_angles.y = yaw;
++    }
+     // Recovered walking twist using this project's estimated fake feet and animation update delta.
+-    if ( g_menu.main.twist.family_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 &&
++    if ( g_menu.main.twist.family_moving_twist.get( ) && !g_menu.main.twist.raxt_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 &&
+          g_menu.main.antiaim.fake_yaw.get( ) && real_yaw && !manual_direction && !g_cl.m_lag ) {
+         const int command = g_cl.m_cmd->m_command_number;
+         const float spawn = g_cl.m_local->m_flSpawnTime( );
+@@ -940,7 +958,7 @@
+         if ( selected ) g_cl.m_cmd->m_view_angles.y = yaw;
+     }
+ 
+-	if( g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 && real_yaw && !manual_direction && !g_cl.m_lag ) {
++	if( g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && !g_menu.main.twist.raxt_moving_twist.get( ) && m_mode == AntiAimMode::WALK && m_yaw > 0 && real_yaw && !manual_direction && !g_cl.m_lag ) {
+ 		const int command = g_cl.m_cmd->m_command_number;
+ 		const float spawn = g_cl.m_local->m_flSpawnTime( );
+ 		float yaw{};
+@@ -955,7 +973,7 @@
+ 	}
+ 
+     // The supplied moving-jitter branch uses predicted feet yaw from the 2018 animation tracker.
+-    if ( g_menu.main.twist.gk_moving_jitter.get( ) && !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) &&
++    if ( g_menu.main.twist.gk_moving_jitter.get( ) && !g_menu.main.twist.moving_twist.get( ) && !g_menu.main.twist.family_moving_twist.get( ) && !g_menu.main.twist.raxt_moving_twist.get( ) &&
+         m_mode == AntiAimMode::WALK && m_yaw > 0 && g_menu.main.antiaim.fake_yaw.get( ) &&
+         !( g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none ) &&
+         ( !*g_cl.m_packet || !*g_cl.m_final_packet ) && !g_cl.m_lag ) {
+--- a/menu.h
++++ b/menu.h
+@@ -17,6 +17,8 @@
+ 	Slider		  scale;
+ 	Slider		  body_scale;
+ 	Slider		  minimal_damage;
++	Keybind       damage_override_key;
++	Slider        damage_override_amount;
+ 	Checkbox	  minimal_damage_hp;
+ 	Checkbox      lethal_min_damage;
+ 	Checkbox	  penetrate;
+@@ -79,6 +81,12 @@
+ 
+ 		minimal_damage.setup( XOR( "minimal damage" ), XOR( "minimal_damage" ), 1.f, 100.f, true, 0, 40.f, 1.f );
+ 		RegisterElement( &minimal_damage );
++
++		damage_override_key.setup( XOR( "toggle damage override" ), XOR( "damage_override_key" ) );
++		damage_override_key.SetToggleCallback( callbacks::ToggleDamageOverride );
++		RegisterElement( &damage_override_key );
++		damage_override_amount.setup( XOR( "override damage" ), XOR( "damage_override_amount" ), 1.f, 100.f, true, 0, 40.f, 1.f );
++		RegisterElement( &damage_override_amount );
+ 
+ 		minimal_damage_hp.setup( XOR( "scale damage on hp" ), XOR( "minimal_damage_hp" ) );
+ 		RegisterElement( &minimal_damage_hp );
+@@ -467,6 +475,8 @@
+ 
+ 	MultiDropdown glow;
+ 	Colorpicker   glow_enemy;
++	Checkbox      glow_target;
++	Colorpicker   glow_target_color;
+ 	Colorpicker   glow_friendly;
+ 	Slider        glow_blend;
+     Checkbox      projectile_glow;
+@@ -569,9 +579,9 @@
+ 		RegisterElement( &lby_update );
+ 		lby_update_color.setup( XOR( "LBY update color" ), XOR( "lby_update_color" ), colors::orange );
+ 		RegisterElement( &lby_update_color );
+-		flags_enemy.setup( XOR( "flags enemy" ), XOR( "flags_enemy" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ) } );
++		flags_enemy.setup( XOR( "flags enemy" ), XOR( "flags_enemy" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ), XOR( "low ammo" ) } );
+ 		RegisterElement( &flags_enemy );
+-		flags_friendly.setup( XOR( "flags friendly" ), XOR( "flags_friendly" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ) } );
++		flags_friendly.setup( XOR( "flags friendly" ), XOR( "flags_friendly" ), { XOR( "money" ), XOR( "armor" ), XOR( "scoped" ), XOR( "flashed" ), XOR( "reloading" ), XOR( "bomb" ), XOR( "low ammo" ) } );
+ 		RegisterElement( &flags_friendly );
+ 		visual_group.setup( XOR( "visual settings" ), XOR( "visual_group" ), { XOR( "enemy chams" ), XOR( "friendly chams" ), XOR( "self chams" ), XOR( "glow" ) } );
+ 		RegisterElement( &visual_group, 1 );
+@@ -632,6 +642,12 @@
+ 		glow.setup( XOR( "glow" ), XOR( "glow" ), { XOR( "enemy" ), XOR( "friendly" ) } );
+ 		glow.AddShowCallback( callbacks::VisualGroup3 );
+ 		RegisterElement( &glow, 1 );
++        glow_target.setup( XOR( "aim target glow" ), XOR( "glow_target" ) );
++        glow_target.AddShowCallback( callbacks::VisualGroup3 );
++        RegisterElement( &glow_target, 1 );
++        glow_target_color.setup( XOR( "target color" ), XOR( "glow_target_color" ), { 255, 100, 100 } );
++        glow_target_color.AddShowCallback( callbacks::VisualGroup3 );
++        RegisterElement( &glow_target_color, 1 );
+ 		glow_enemy.setup( XOR( "enemy color" ), XOR( "glow_enemy" ), { 150, 200, 60 } );
+ 		glow_enemy.AddShowCallback( callbacks::VisualGroup3 );
+ 		RegisterElement( &glow_enemy, 1 );
+@@ -2262,6 +2278,8 @@
+ 
+ class TwistTab : public Tab {
+ public:
++    Checkbox raxt_moving_twist;
++    Slider raxt_twist_range, raxt_twist_tilt;
+ 	Checkbox moving_twist;
+ 	Checkbox family_moving_twist;
+ 	Slider family_twist_range;
+@@ -2284,6 +2302,12 @@
+ 
+ 	void init( ) {
+ 		SetTitle( XOR( "twist" ) );
++        raxt_moving_twist.setup( XOR( "raxt moving twist (experimental)" ), XOR( "raxt_moving_twist" ) );
++        RegisterElement( &raxt_moving_twist, 1 );
++        raxt_twist_range.setup( XOR( "raxt twist range" ), XOR( "raxt_twist_range" ), 25.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );
++        RegisterElement( &raxt_twist_range, 1 );
++        raxt_twist_tilt.setup( XOR( "raxt twist tilt" ), XOR( "raxt_twist_tilt" ), 0.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );
++        RegisterElement( &raxt_twist_tilt, 1 );
+ 		moving_twist.setup( XOR( "moving twist (experimental)" ), XOR( "moving_twist" ) );
+ 		RegisterElement( &moving_twist );
+         family_moving_twist.setup( XOR( "family moving twist (experimental)" ), XOR( "family_moving_twist" ) );
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -384,6 +384,20 @@
+         }
+     }
+ 
++    // Reuse a recent resolved air pose as one feedback-scored candidate.
++    if ( network_record && data->m_player == player && !sample.grounded && !record->m_shot &&
++         !ShouldOverride( player ) && data->m_records.size( ) >= 2 ) {
++        const LagRecord* previous = data->m_records[ 1 ].get( );
++        if ( previous && previous->m_player == player && !previous->m_dormant && previous->m_setup &&
++             !previous->m_shot && previous->m_resolver_context == adaptive_resolver::airborne &&
++             previous->m_resolver_hypothesis >= 0 && feature_helpers::is_finite( previous->m_sim_time ) &&
++             feature_helpers::is_finite( sample.time ) && sample.time > previous->m_sim_time &&
++             sample.time - previous->m_sim_time <= .2f && feature_helpers::is_finite( previous->m_eye_angles.y ) &&
++             std::fabs( previous->m_eye_angles.y ) <= 180.f ) {
++            sample.previous_air_yaw = previous->m_eye_angles.y;
++            sample.previous_air_valid = true;
++        }
++    }
+     auto& state = data->m_resolver_state;
+     if ( network_record ) ObserveNetworkRecord( player, record );
+     // The opponent's private command history is unavailable.  Seed the local
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -13,6 +13,7 @@
+     case layer_side: return "layer side"; case layer_opposite: return "layer opposite";
+     case twist_midpoint: return "twist midpoint"; case twist_positive: return "twist positive";
+     case twist_negative: return "twist negative"; case twist_moving: return "twist moving";
++    case previous_air: return "previous air";
+     default: return value >= start_feet_0 && value <= start_feet_7 ? "movement start" : "none / manual";
+     }
+ }
+--- a/visuals.cpp
++++ b/visuals.cpp
+@@ -349,6 +349,9 @@
+ 
+ 		indicators.push_back( ind );
+ 	}
++
++    if ( g_menu.main.aimbot.enable.get( ) && g_aimbot.m_damage_override )
++        indicators.push_back( { 0xff15c27b, XOR( "DMG" ) } );
+ 
+ 	if( indicators.empty( ) )
+ 		return;
+@@ -890,6 +893,17 @@
+ 			// bomb.
+ 			if( *it == 5 && player->HasC4( ) )
+ 				flags.push_back( { XOR( "BOMB" ), { 255, 0, 0, low_alpha } } );
++
++            // Only display ammo for live, clip-based weapons.
++            if ( *it == 6 && !player->dormant( ) ) {
++                Weapon* weapon = player->GetActiveWeapon( );
++                WeaponInfo* info = weapon ? weapon->GetWpnData( ) : nullptr;
++                if ( info && info->m_max_clip1 > 0 ) {
++                    const int clip = weapon->m_iClip1( );
++                    if ( clip == 0 ) flags.push_back( { XOR( "NO AMMO" ), { 255, 80, 80, low_alpha } } );
++                    else if ( clip > 0 && clip <= 2 ) flags.push_back( { XOR( "LOW AMMO" ), { 255, 180, 80, low_alpha } } );
++                }
++            }
+ 		}
+ 
+ 		// iterate flags.
+@@ -1275,14 +1289,17 @@
+ 
+ 		bool enemy = player->enemy( g_cl.m_local );
+ 
+-		if( enemy && !g_menu.main.players.glow.get( 0 ) )
++        const bool target_glow = enemy && g_cl.m_processing && g_menu.main.players.glow_target.get( ) && g_aimbot.m_target == player;
++		if( enemy && !g_menu.main.players.glow.get( 0 ) && !target_glow )
+ 			continue;
+ 
+ 		if( !enemy && !g_menu.main.players.glow.get( 1 ) )
+ 			continue;
+ 
+ 		// enemy color
+-		if( enemy )
++        if ( target_glow )
++            color = g_menu.main.players.glow_target_color.get( );
++		else if( enemy )
+ 			color = g_menu.main.players.glow_enemy.get( );
+ 
+ 		// friendly color

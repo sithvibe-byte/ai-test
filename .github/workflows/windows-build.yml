@@ -34,6 +34,7 @@ jobs:
           for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
             if [ "$(basename "$patch")" = "0030-menu-redesign.patch" ]; then cp "$RUNNER_TEMP/fakelag-upstream/menu.h" "$RUNNER_TEMP/menu-before-redesign.h"; fi
             if [ "$(basename "$patch")" = "0032-aimbot-scan-performance.patch" ]; then mkdir -p "$RUNNER_TEMP/aimbot-baseline"; cp "$RUNNER_TEMP/fakelag-upstream/aimbot.cpp" "$RUNNER_TEMP/aimbot-baseline/aimbot.cpp"; fi
+            if [ "$(basename "$patch")" = "0046-scan-performance.patch" ]; then cp "$RUNNER_TEMP/fakelag-upstream/aimbot.cpp" "$RUNNER_TEMP/scan-before-optimization.cpp"; fi
             git -C "$RUNNER_TEMP/fakelag-upstream" apply "$patch"
           done
           cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
@@ -51,8 +52,13 @@ jobs:
           python3 tests/resolver_log_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_hurt_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/raxt_antiaim_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/raxt_visual_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aim_alignment_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_drag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/scan_pruning_integration_test.py "$RUNNER_TEMP/scan-before-optimization.cpp" "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/crosshair_probe_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/resolver_hotpath_test.py
           python3 tests/chams_material_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/menu_contract_test.py "$RUNNER_TEMP/menu-before-redesign.h" "$RUNNER_TEMP/fakelag-upstream/menu.h"
           python3 tests/menu_ui_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -228,6 +234,10 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0044-resolver-shot-log.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0045-resolver-feedback-recency.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0046-scan-performance.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0047-raxt-features.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h

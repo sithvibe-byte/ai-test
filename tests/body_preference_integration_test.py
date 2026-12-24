@@ -33,7 +33,8 @@ namespace math {float NormalizedAngle(float x){return x;}}
 struct LagRecord {bool m_setup{true}; Player* m_player{}; void* m_bones{}; int m_flags{FL_ONGROUND},m_pred_flags{FL_ONGROUND},m_mode{}; vec3_t m_velocity{1,0,0},m_eye_angles{}; bool cache(){return true;}};
 struct Config {float value{}; float get(){return value;}};
 struct Multi {bool active[5]{}; bool get(int i){return active[i];} std::vector<size_t> GetActiveIndices(){std::vector<size_t> v;for(size_t i=0;i<5;++i)if(active[i])v.push_back(i);return v;}};
-struct Menu {struct {struct {Multi hitbox,hitbox_history,baim1,baim2; Config baim_hp,baim_key,lethal_min_damage,minimal_damage,minimal_damage_hp,penetrate_minimal_damage,penetrate_minimal_damage_hp,penetrate;} aimbot;} main;} g_menu;
+struct AimbotOverride { bool m_damage_override{}; } g_aimbot;
+struct Menu {struct {struct {Multi hitbox,hitbox_history,baim1,baim2; Config baim_hp,baim_key,lethal_min_damage,minimal_damage,minimal_damage_hp,penetrate_minimal_damage,penetrate_minimal_damage_hp,penetrate,damage_override_amount;} aimbot;} main;} g_menu;
 struct Client {int m_weapon_id{};Player* m_local{};} g_cl;
 struct Input {bool GetKeyState(float){return false;}} g_input;
 bool block_body{},through_wall{};float body_damage{30.f};
@@ -68,6 +69,13 @@ int main(){
  a.SetupHitboxes(&record,false,false);assert(a.GetBestAimPosition(pos,damage,group,&record,&selected));
  assert(group==HITBOX_BODY&&selected.m_can_pen&&selected.m_direct_threshold==100.f&&selected.m_penetration_threshold==100.f);
  through_wall=false;cfg.penetrate.value=0;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&!selected.m_can_pen);
+ // Override changes both thresholds, preserves wall permission and lethal hitbox modes.
+ cfg.baim1.active[1]=false;cfg.minimal_damage.value=50;cfg.penetrate_minimal_damage.value=60;cfg.damage_override_amount.value=25;body_damage=30;
+ g_aimbot.m_damage_override=true;a.SetupHitboxes(&record,false,false);assert(a.GetBestAimPosition(pos,damage,group,&record,&selected));
+ assert(selected.m_direct_threshold==25.f&&selected.m_penetration_threshold==25.f&&!selected.m_can_pen);
+ through_wall=true;cfg.penetrate.value=1;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_can_pen);
+ a.m_hitboxes={{HITBOX_BODY,LETHAL}};assert(!a.GetBestAimPosition(pos,damage,group,&record,&selected));
+ cfg.baim1.active[1]=false;g_aimbot.m_damage_override=false;a.SetupHitboxes(&record,false,false);assert(!a.GetBestAimPosition(pos,damage,group,&record,&selected));
 
 }
 '''

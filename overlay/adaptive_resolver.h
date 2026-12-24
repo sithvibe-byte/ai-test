@@ -11,7 +11,7 @@ namespace adaptive_resolver {
 enum context { standing, moving, fakewalking, airborne, context_count };
 enum hypothesis { body, network, mirror, left, right, back, last_move, velocity_left, velocity_right, learned,
     start_feet_0, start_feet_1, start_feet_2, start_feet_3, start_feet_4, start_feet_5, start_feet_6, start_feet_7,
-    layer_side, layer_opposite, twist_midpoint, twist_positive, twist_negative, twist_moving, hypothesis_count };
+    layer_side, layer_opposite, twist_midpoint, twist_positive, twist_negative, twist_moving, previous_air, hypothesis_count };
 
 inline float angle( float value ) {
     value = std::fmod( value, 360.f );
@@ -64,6 +64,8 @@ struct sample {
     bool layer_valid{};
     float twist_positive_yaw{}, twist_negative_yaw{}, twist_moving_yaw{};
     bool twist_standing_valid{}, twist_moving_valid{};
+    float previous_air_yaw{};
+    bool previous_air_valid{};
     bool reliable_move{ true }, position_valid{};
     float position_x{}, position_y{}, position_z{};
 };
@@ -208,11 +210,12 @@ struct state {
              time < 0.f || std::fabs( yaw ) > 720.f || std::fabs( body_yaw ) > 720.f || std::fabs( network_yaw ) > 720.f ||
              movement < 0 || movement >= context_count || candidate < 0 || candidate >= hypothesis_count ) return false;
         const float network_relative = angle( network_yaw - body_yaw );
+        const bool separate_phase = alternates( ) && delta_contexts[ 0 ] == movement;
         const feedback* latest = nullptr;
         for ( const auto& event : events ) {
             if ( !event.ticket || std::fabs( event.time - time ) > .5f || event.movement != movement ||
                  distance( body_yaw, event.body_yaw ) > 12.f || distance( yaw, event.body_yaw + event.relative_yaw ) > 12.f ||
-                 ( alternates( ) && delta_contexts[ 0 ] == movement && distance( network_relative, event.network_relative ) > 20.f ) ) continue;
+                 ( separate_phase && distance( network_relative, event.network_relative ) > 20.f ) ) continue;
             if ( !latest || newer_ticket( event.ticket, latest->ticket ) ) latest = &event;
         }
         return latest && newer_ticket( latest->revision, revision ) && !latest->hit;
@@ -242,8 +245,17 @@ struct state {
             s.start_feet_yaw[ 0 ], s.start_feet_yaw[ 1 ], s.start_feet_yaw[ 2 ], s.start_feet_yaw[ 3 ],
             s.start_feet_yaw[ 4 ], s.start_feet_yaw[ 5 ], s.start_feet_yaw[ 6 ], s.start_feet_yaw[ 7 ],
             s.eye + s.layer_offset, s.eye - s.layer_offset, twist_center,
-            s.twist_positive_yaw, s.twist_negative_yaw, s.twist_moving_yaw
+            s.twist_positive_yaw, s.twist_negative_yaw, s.twist_moving_yaw, s.previous_air_yaw
         };
+        // Movement, age and phase are shared by every candidate.
+        const feedback* eligible[ feedback_capacity ]{};
+        int eligible_count = 0;
+        const float network_phase = out.alternating ? angle( s.eye - s.body_yaw ) : 0.f;
+        for ( const auto& event : events ) {
+            if ( !event.ticket || event.movement != movement || s.time < event.time || s.time - event.time > 5.f ) continue;
+            if ( out.alternating && distance( event.network_relative, network_phase ) > 20.f ) continue;
+            eligible[ eligible_count++ ] = &event;
+        }
         float best = -1000.f;
         for ( int i = 0; i < hypothesis_count; ++i ) {
             if ( i >= start_feet_0 && i <= start_feet_7 && ( movement != moving || s.start_feet_count < 1 || s.start_feet_count > 8 ||
@@ -253,6 +265,8 @@ struct state {
                  ( !s.layer_valid || !s.grounded || !feature_helpers::is_finite( s.layer_offset ) ||
                    std::fabs( s.layer_offset ) <= .001f || std::fabs( s.layer_offset ) > 60.f ) ) continue;
             if ( i == twist_midpoint && !out.alternating ) continue;
+            if ( i == previous_air && ( movement != airborne || !s.previous_air_valid ||
+                 !feature_helpers::is_finite( s.previous_air_yaw ) || std::fabs( s.previous_air_yaw ) > 180.f ) ) continue;
             if ( ( ( i == twist_positive || i == twist_negative ) && ( movement != standing || !s.twist_standing_valid ) ) ||
                  ( i == twist_moving && ( movement != moving || !s.twist_moving_valid ) ) ||
                  ( i >= twist_positive && ( !feature_helpers::is_finite( candidates[ i ] ) || std::fabs( candidates[ i ] ) > 180.f ) ) ) continue;
@@ -270,21 +284,20 @@ struct state {
             // until feedback makes a modeled candidate more plausible.
             if ( i == twist_positive || i == twist_negative ) score = .75f;
             if ( i == twist_moving ) score = 2.9f;
+            if ( i == previous_air ) score = 1.f;
             if ( out.alternating && i == mirror ) score += .5f;
             if ( movement == airborne && ( i == velocity_left || i == velocity_right ) ) score += .5f;
             // Keep the latest relevant outcomes for this yaw. Older hits must not
             // outweigh an indefinitely long run of newer misses (and vice versa).
             const feedback* recent[ 3 ]{};
-            for ( const auto& event : events ) {
-                if ( !event.ticket || event.movement != movement || s.time < event.time || s.time - event.time > 5.f ) continue;
-                // Keep opposite phases of an observed alternating pattern separate.
-                if ( out.alternating && distance( event.network_relative, angle( s.eye - s.body_yaw ) ) > 20.f ) continue;
-                const float diff = distance( relative, event.relative_yaw );
-                if ( diff > 12.f && i != event.candidate ) continue;
+            for ( int n = 0; n < eligible_count; ++n ) {
+                const feedback* event = eligible[ n ];
+                const float diff = distance( relative, event->relative_yaw );
+                if ( diff > 12.f && i != event->candidate ) continue;
                 for ( int slot = 0; slot < 3; ++slot ) {
-                    if ( recent[ slot ] && !newer_ticket( event.ticket, recent[ slot ]->ticket ) ) continue;
+                    if ( recent[ slot ] && !newer_ticket( event->ticket, recent[ slot ]->ticket ) ) continue;
                     for ( int shift = 2; shift > slot; --shift ) recent[ shift ] = recent[ shift - 1 ];
-                    recent[ slot ] = &event;
+                    recent[ slot ] = event;
                     break;
                 }
             }

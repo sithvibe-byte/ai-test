@@ -26,7 +26,7 @@ struct Layer {int m_sequence{24};float m_weight{},m_playback_rate{.02f},m_cycle{
 struct CCSGOPlayerAnimState{float m_aim_yaw_min{-58.f},m_aim_yaw_max{58.f},m_walk_fraction{},m_crouch_fraction{},m_walk_run_transition{},m_dip_cycle{};};
 struct Player {int id{1};bool anim_available{true};CCSGOPlayerAnimState state{};int index(){return id;}CCSGOPlayerAnimState* m_PlayerAnimState(){return anim_available?&state:nullptr;}};
 struct LagRecord {
- Player* m_player{};int m_flags{1},m_pred_flags{1},m_lag{1};bool m_dormant{},m_fake_walk{},m_shot{},m_resolver_body_update{};
+ Player* m_player{};int m_flags{1},m_pred_flags{1},m_lag{1};bool m_dormant{},m_fake_walk{},m_shot{},m_resolver_body_update{},m_setup{};
  float m_sim_time{1},m_pred_time{1},m_anim_time{1},m_network_yaw{20},m_body{},m_away{};
  vec3_t m_origin{},m_pred_origin{},m_velocity{},m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
  std::array<float,8> m_start_feet_yaw{};int m_start_feet_count{},m_resolver_hypothesis{},m_resolver_context{},m_mode{};unsigned m_start_feet_mask{};
@@ -92,6 +92,15 @@ int main(){
  modeled->m_origin={200,0,0};resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_resolver_hypothesis!=adaptive_resolver::twist_negative&&modeled->m_resolver_hypothesis!=adaptive_resolver::twist_positive);modeled->m_origin={0,0,0};
  modeled->m_shot=true;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_mode==Modes::RESOLVE_SHOT&&modeled->m_eye_angles.y==0.f);modeled->m_shot=false;
  resolver.overridden=true;resolver.ResolveAngles(&player,modeled.get());assert(modeled->m_eye_angles.y==30.f&&modeled->m_resolver_hypothesis==-1);
+ // Recent air records contribute a candidate, but misses and unsafe history still win.
+ resolver.overridden=false;data.m_resolver_state.clear();auto air=std::make_shared<LagRecord>();air->m_player=&player;air->m_flags=0;air->m_pred_flags=0;air->m_sim_time=air->m_pred_time=50.f;air->m_lag=2;air->m_body=0.f;air->m_network_yaw=0.f;auto air_prev=std::make_shared<LagRecord>(*air);air_prev->m_sim_time=49.98f;air_prev->m_resolver_context=adaptive_resolver::airborne;air_prev->m_resolver_hypothesis=adaptive_resolver::network;air_prev->m_eye_angles.y=70.f;air_prev->m_setup=true;data.m_records={air,air_prev};
+ resolver.ResolveAngles(&player,air.get());assert(air->m_resolver_hypothesis==adaptive_resolver::previous_air&&air->m_eye_angles.y==70.f);
+ data.m_resolver_state.add_feedback(80,air->m_resolver_context,air->m_resolver_hypothesis,air->m_eye_angles.y,air->m_body,air->m_network_yaw,air->m_sim_time,false);
+ resolver.ResolveAngles(&player,air.get());assert(air->m_resolver_hypothesis!=adaptive_resolver::previous_air);
+ data.m_resolver_state.clear();air_prev->m_dormant=true;resolver.ResolveAngles(&player,air.get());assert(air->m_resolver_hypothesis!=adaptive_resolver::previous_air);air_prev->m_dormant=false;
+ air_prev->m_sim_time=49.f;resolver.ResolveAngles(&player,air.get());assert(air->m_resolver_hypothesis!=adaptive_resolver::previous_air);air_prev->m_sim_time=49.98f;
+ air->m_pred_time=51.f;resolver.ResolveAngles(&player,air.get());assert(air->m_resolver_hypothesis!=adaptive_resolver::previous_air);air->m_pred_time=50.f;
+ resolver.overridden=true;resolver.ResolveAngles(&player,air.get());assert(air->m_resolver_hypothesis==-1&&air->m_eye_angles.y==30.f);resolver.overridden=false;
  // Moving twist uses the original moving selector after the current body yaw misses.
  resolver.overridden=false;data.m_resolver_state.clear();auto walking=std::make_shared<LagRecord>(*anchor);walking->m_sim_time=walking->m_pred_time=30.f;walking->m_network_yaw=80.f;auto walk_before=std::make_shared<LagRecord>(*walking);walk_before->m_sim_time=walk_before->m_pred_time=30.f-1.f/64.f;data.m_records={walking,walk_before};
  resolver.ResolveAngles(&player,walking.get());assert(walking->m_resolver_hypothesis==adaptive_resolver::body);

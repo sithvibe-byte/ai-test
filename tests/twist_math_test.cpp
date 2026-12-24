@@ -6,6 +6,15 @@
 
 int main( ) {
 	using namespace twist_math;
+    float raxt_yaw{};
+    assert( raxt_walk_yaw( 0.f, 0.f, { 40.f, 58.f }, .5f, .02f, 100.f, 100.f, raxt_yaw ) && std::fabs( raxt_yaw - 40.8f ) < .001f );
+    assert( raxt_walk_yaw( 0.f, 0.f, { -40.f, 58.f }, .5f, .02f, 25.f, 0.f, raxt_yaw ) && std::fabs( raxt_yaw - 26.3f ) < .001f );
+    assert( raxt_walk_yaw( 179.f, 179.f, { -141.f, 58.f }, .5f, .02f, 100.f, 100.f, raxt_yaw ) && std::fabs( raxt_yaw + 140.2f ) < .001f );
+    assert( raxt_walk_yaw( 130.f, -20.f, { 40.f, 40.f }, 1.f, .015625f, 50.f, 25.f, raxt_yaw ) && std::fabs( raxt_yaw - 170.78125f ) < .001f );
+    assert( !raxt_walk_yaw( 0.f, 0.f, { 2.f, 58.f }, .5f, .02f, 100.f, 100.f, raxt_yaw ) );
+    assert( !raxt_walk_yaw( 0.f, 0.f, { 40.f, 58.f }, .5f, 0.f, 100.f, 100.f, raxt_yaw ) );
+    assert( !raxt_walk_yaw( 0.f, 0.f, { 40.f, 58.f }, .5f, .02f, 24.f, 100.f, raxt_yaw ) );
+    assert( !raxt_walk_yaw( 0.f, 0.f, { 40.f, 58.f }, std::numeric_limits<float>::quiet_NaN(), .02f, 100.f, 100.f, raxt_yaw ) );
 	float family_yaw{};
 	assert( family_walk_yaw( 0.f, 0.f, 40.f, 10.f, 100.f, .02f, family_yaw ) && std::fabs( family_yaw - 44.6f ) < .001f );
 	assert( family_walk_yaw( 0.f, 0.f, 40.f, 10.f, 30.f, .02f, family_yaw ) && std::fabs( family_yaw - 30.f ) < .001f );

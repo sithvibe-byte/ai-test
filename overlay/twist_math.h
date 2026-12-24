@@ -90,6 +90,37 @@ inline bool select_yaw( float target, float real_feet, const result& predicted, 
 	return true;
 }
 
+// Raxt's walking twist adapted to the feet estimates exposed by this client.
+inline bool raxt_walk_yaw( float direction, float real_feet, const result& predicted, float transition,
+    float update_delta, float range, float tilt, float& out ) {
+    const float values[] = { direction, real_feet, predicted.feet_yaw, predicted.yaw_max, transition, update_delta, range, tilt };
+    for ( float value : values ) if ( !feature_helpers::is_finite( value ) ) return false;
+    if ( std::fabs( direction ) > 720.f || std::fabs( real_feet ) > 720.f || std::fabs( predicted.feet_yaw ) > 720.f ||
+        predicted.yaw_max <= 1.f || predicted.yaw_max > 180.f || transition < 0.f || transition > 1.f ||
+        update_delta <= 0.f || update_delta > .1f || range < 25.f || range > 100.f || tilt < 0.f || tilt > 100.f ) return false;
+    const float delta = normalize( predicted.feet_yaw - real_feet );
+    if ( std::fabs( delta ) < 2.5f ) return false;
+    const float step = update_delta * ( 30.f + 20.f * transition );
+    const float max_delta = std::min( std::fabs( delta ) + step, predicted.yaw_max );
+    direction = normalize( direction + std::copysign( max_delta * tilt / 100.f, delta ) );
+    const auto approach = []( float target, float value, float speed ) {
+        const float difference = normalize( target - value );
+        speed = std::fabs( speed );
+        return normalize( value + std::clamp( difference, -speed, speed ) );
+    };
+    const float limit = std::max( predicted.yaw_max * range / 100.f, step );
+    float twist = approach( predicted.feet_yaw, real_feet, limit );
+    const float to_direction = normalize( direction - twist );
+    float adjustment = std::copysign( step, delta );
+    if ( ( adjustment > 0.f && to_direction < 0.f ) || ( adjustment < 0.f && to_direction > 0.f ) )
+        adjustment = -std::copysign( max_delta, delta );
+    twist = normalize( twist + adjustment );
+    const float average = normalize( approach( predicted.feet_yaw, real_feet, delta / 2.f ) + 180.f );
+    const float desired = approach( direction, average, std::min( std::fabs( delta ), predicted.yaw_max ) / 2.f - step );
+    out = std::fabs( normalize( direction - desired ) ) <= std::fabs( normalize( direction - twist ) ) ? desired : twist;
+    return true;
+}
+
 // Recovered FamilyHook walking-yaw calculation using the available feet estimates.
 inline bool family_walk_yaw( float real_yaw, float real_feet, float fake_feet, float range,
 	float maximum_deviation, float update_delta, float& out ) {

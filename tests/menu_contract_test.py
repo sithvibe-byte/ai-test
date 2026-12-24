@@ -14,6 +14,20 @@ assert len(nav) == len(registered) and registered
 assert set(name for name, _, _ in nav) == set(registered)
 assert set(int(category) for _, category, _ in nav) == set(range(6))
 current = re.sub(rb'\n\t\t[A-Za-z_]+\.SetNavigation\( [0-5], "[^"]+" \);', b'', current)
+# Remove the new controls while checking their configuration names and registration.
+raxt_additions = (
+    b'\tKeybind       damage_override_key;\n\tSlider        damage_override_amount;\n',
+    b'\n\t\tdamage_override_key.setup( XOR( "toggle damage override" ), XOR( "damage_override_key" ) );\n\t\tdamage_override_key.SetToggleCallback( callbacks::ToggleDamageOverride );\n\t\tRegisterElement( &damage_override_key );\n\t\tdamage_override_amount.setup( XOR( "override damage" ), XOR( "damage_override_amount" ), 1.f, 100.f, true, 0, 40.f, 1.f );\n\t\tRegisterElement( &damage_override_amount );\n',
+    b'\tCheckbox      glow_target;\n\tColorpicker   glow_target_color;\n',
+    b'        glow_target.setup( XOR( "aim target glow" ), XOR( "glow_target" ) );\n        glow_target.AddShowCallback( callbacks::VisualGroup3 );\n        RegisterElement( &glow_target, 1 );\n        glow_target_color.setup( XOR( "target color" ), XOR( "glow_target_color" ), { 255, 100, 100 } );\n        glow_target_color.AddShowCallback( callbacks::VisualGroup3 );\n        RegisterElement( &glow_target_color, 1 );\n',
+    b'    Checkbox raxt_moving_twist;\n    Slider raxt_twist_range, raxt_twist_tilt;\n',
+    b'        raxt_moving_twist.setup( XOR( "raxt moving twist (experimental)" ), XOR( "raxt_moving_twist" ) );\n        RegisterElement( &raxt_moving_twist, 1 );\n        raxt_twist_range.setup( XOR( "raxt twist range" ), XOR( "raxt_twist_range" ), 25.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );\n        RegisterElement( &raxt_twist_range, 1 );\n        raxt_twist_tilt.setup( XOR( "raxt twist tilt" ), XOR( "raxt_twist_tilt" ), 0.f, 100.f, true, 0, 100.f, 1.f, XOR( L"%" ) );\n        RegisterElement( &raxt_twist_tilt, 1 );\n',
+)
+for block in raxt_additions:
+    assert current.count(block) == 1, 'Raxt menu control missing or duplicated'
+    current = current.replace(block, b'', 1)
+assert current.count(b', XOR( "low ammo" )') == 2
+current = current.replace(b', XOR( "low ammo" )', b'')
 # New controls are additive; remove their exact declarations and registrations
 # before checking that every previous serialized control remains unchanged.
 additions = (

@@ -1,0 +1,92 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -623,6 +623,18 @@
+ 	// Keep one preference decision across targets and records until a shot is fired.
+ 	const bool prefer_body = hitscan_math::body_preference( g_menu.main.aimbot.body_preference.get( ), m_body_preference_shots );
+ 
++    // Some selection modes depend only on the record, not on the aim point.
++    // Preserve the record installation that the full scan would have performed,
++    // since later penetration traces can interact with other players' poses.
++    const auto scan_record = [&]( AimPlayer* target, LagRecord* record ) {
++        if ( !CanImproveRecord( record ) ) {
++            if ( record && record->m_setup && target->m_player && record->m_player == target->m_player ) record->cache( );
++            return false;
++        }
++        return target->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, record, &tmp_scan ) &&
++            SelectTarget( record, tmp_pos, tmp_damage );
++    };
++
+ 	// iterate all targets.
+ 	for ( const auto &t : m_targets ) {
+ 		if ( t->m_records.empty( ) )
+@@ -640,7 +652,7 @@
+ 				continue;
+ 
+ 			// rip something went wrong..
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, front, &tmp_scan ) && SelectTarget( front, tmp_pos, tmp_damage ) ) {
++			if ( scan_record( t, front ) ) {
+ 
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+@@ -664,7 +676,7 @@
+ 				continue;
+ 
+ 			// try to select best record as target.
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, ideal, &tmp_scan ) && SelectTarget( ideal, tmp_pos, tmp_damage ) ) {
++			if ( scan_record( t, ideal ) ) {
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+@@ -683,7 +695,7 @@
+ 				continue;
+ 
+ 			// rip something went wrong..
+-			if ( t->GetBestAimPosition( tmp_pos, tmp_damage, tmp_hitgroup, last, &tmp_scan ) && SelectTarget( last, tmp_pos, tmp_damage ) ) {
++			if ( scan_record( t, last ) ) {
+ 				// if we made it so far, set shit.
+ 				best.player = t->m_player;
+ 				best.pos = tmp_pos;
+@@ -1290,6 +1302,18 @@
+ 	return false;
+ }
+ 
++// Return false only when SelectTarget cannot accept any point on this record.
++bool Aimbot::CanImproveRecord( LagRecord* record ) const {
++    if ( !record || !record->m_player ) return true;
++    switch ( g_menu.main.aimbot.selection.get( ) ) {
++    case 0: return ( record->m_pred_origin - g_cl.m_shoot_pos ).length( ) < m_best_dist;
++    case 3: return std::min( 100, record->m_player->m_iHealth( ) ) < m_best_hp;
++    case 4: return record->m_lag < m_best_lag;
++    case 5: return record->m_pred_origin.z - g_cl.m_local->m_vecOrigin( ).z < m_best_height;
++    default: return true; // Crosshair, damage, and unknown modes need the full scan.
++    }
++}
++
+ void Aimbot::apply( ) {
+ 	bool attack, attack2;
+ 
+diff --git a/aimbot.h b/aimbot.h
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -199,6 +199,7 @@
+ 	void think( );
+ 	void find( );
+ 	bool CheckHitchance( Player* player, const ang_t& angle, int hitgroup, const HitscanData_t& selected );
++    bool CanImproveRecord( LagRecord* record ) const;
+ 	bool SelectTarget( LagRecord* record, const vec3_t& aim, float damage );
+ 	void apply( );
+ 
+diff --git a/client.cpp b/client.cpp
+--- a/client.cpp
++++ b/client.cpp
+@@ -212,7 +212,8 @@
+ 			m_weapon->UpdateAccuracyPenalty( );
+ 
+ 		// run autowall once for penetration crosshair if we have an appropriate weapon.
+-		if( m_weapon_type != WEAPONTYPE_KNIFE && m_weapon_type != WEAPONTYPE_C4 && m_weapon_type != WEAPONTYPE_GRENADE ) {
++        if( g_menu.main.visuals.pen_crosshair.get( ) && m_weapon_type != WEAPONTYPE_KNIFE &&
++            m_weapon_type != WEAPONTYPE_C4 && m_weapon_type != WEAPONTYPE_GRENADE ) {
+ 			penetration::PenetrationInput_t in;
+ 			in.m_from = m_local;
+ 			in.m_target = nullptr;
