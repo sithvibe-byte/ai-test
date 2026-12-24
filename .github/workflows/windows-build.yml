@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - coderabbit/csgo-practice-visuals/cf4aed1e
+      - coderabbit/aimbot-body-target-preference/a0e2c3eb
   workflow_dispatch:
 
 permissions:

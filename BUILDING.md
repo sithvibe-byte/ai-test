@@ -18,8 +18,20 @@ The workflow builds the supplied [Supremacy source](https://github.com/simv0loff
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-1. Commit and push the changes on task branch `coderabbit/csgo-practice-visuals/cf4aed1e`.
-2. Open **Actions → Windows x86 test build**, and select the run for that push.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ebd28250edefaab60bf882b9fee9972d8d2e7dbfef84e85279828e93ed8f5ce4 -->
+
+1. Commit and push the changes on task branch `coderabbit/aimbot-body-target-preference/a0e2c3eb` to start the build.
+
+<!-- /coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:78cdccd9c26d6dc7eb7789c1996a4079ff325d02f776b67f869e25e8f14700f7 -->
+
+2. Open **Actions → All workflows** and select the **Windows x86 test build** run for that push.
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:adfb22636ac2830493e0c046864740824d9f7250d6c0648268dc5bb370eb3985 -->
