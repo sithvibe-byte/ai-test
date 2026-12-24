@@ -48,6 +48,8 @@ jobs:
           python3 tests/penetration_hitchance_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_debug_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/head_miss_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/resolver_log_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/resolver_hurt_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aim_alignment_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_drag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -222,6 +224,8 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0042-last-move-twist-resolver.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0043-modeled-twist-resolver.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0044-resolver-shot-log.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h

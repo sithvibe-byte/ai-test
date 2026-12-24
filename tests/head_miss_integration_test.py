@@ -15,6 +15,8 @@ pre = r'''
 #include <cmath>
 #include <deque>
 #include <memory>
+#include <string>
+#include <vector>
 #include "hitscan_math.h"
 #include "resolver_feedback.h"
 constexpr int HITGROUP_HEAD=1,CS_MASK_SHOOT=1,CONTENTS_HITBOX=2;
@@ -26,15 +28,16 @@ struct State {int calls{};void add_feedback(unsigned,int,int,float,float,float,f
 struct AimPlayer {Player* m_player{};unsigned m_resolver_epoch{},m_resolver_ticket{};int m_shots{},m_body_index{},m_missed_shots{};hitscan_math::head_miss_fallback m_head_miss{};State m_resolver_state{};std::deque<float> m_prefer_air,m_prefer_stand;};
 struct Aimbot {std::array<AimPlayer,64> m_players;} g_aimbot;
 struct WeaponInfo {float m_range{1000};};struct Client {Player* m_local{};WeaponInfo* m_weapon_info{};float m_latency{};} g_cl;
-struct ShotRecord {Player* m_target{};std::shared_ptr<LagRecord> m_record;int m_target_index{};unsigned m_resolver_epoch{},m_resolver_ticket{};int m_aimed_hitgroup{};float m_target_spawn{},m_range{8192},m_time{},m_lat{},m_damage{};vec3_t m_pos{},m_impact_pos{};resolver_feedback::shot_state m_feedback;};
+struct ShotRecord {Player* m_target{};std::shared_ptr<LagRecord> m_record;int m_target_index{};unsigned m_resolver_epoch{},m_resolver_ticket{};int m_aimed_hitgroup{};float m_target_spawn{},m_range{8192},m_time{},m_lat{},m_damage{};vec3_t m_pos{},m_impact_pos{};std::string m_log_target_name;float m_log_fire_time{};bool m_log_waiting{};resolver_feedback::shot_state m_feedback;};
+std::string resolver_player_name(int){return "target";}
 struct Globals {float m_realtime{1};};struct EntityList {Player* target{};template<typename T>T GetClientEntity(int){return target;}};
 struct Ray {Ray(vec3_t,vec3_t){}};struct CGameTrace {Player* m_entity{};vec3_t m_endpos{};int m_hitgroup{};};
-struct EngineTrace {bool hit{};Player* target{};void ClipRayToEntity(Ray,int,Player*,CGameTrace* t){if(hit){t->m_entity=target;t->m_hitgroup=HITGROUP_HEAD;t->m_endpos={10,0,0};}}};
+struct EngineTrace {bool hit{};float distance{10.f};Player* target{};void ClipRayToEntity(Ray,int,Player*,CGameTrace* t){if(hit){t->m_entity=target;t->m_hitgroup=HITGROUP_HEAD;t->m_endpos={distance,0,0};}}};
 struct Csgo {Globals* m_globals{};EntityList* m_entlist{};EngineTrace* m_engine_trace{};} g_csgo;
 struct Config {int value{};int get(){return value;}};struct Menu {struct {struct {Config mode;} config;} main;} g_menu;
 struct BackupRecord {void store(Player*){}void restore(Player*){}};
 namespace game {float TICKS_TO_TIME(int n){return n/64.f;}}
-struct Shots {std::deque<ShotRecord> m_shots;void OnShotFire(Player*,float,int,LagRecord*);void Process();};
+struct Shots {std::deque<ShotRecord> m_shots;std::vector<std::string> logs;void OnShotFire(Player*,float,int,LagRecord*);void Process();void LogShot(const ShotRecord&,const char* outcome,const std::string& detail){logs.push_back(std::string(outcome)+" "+detail);}};
 '''
 post = r'''
 int main(){
@@ -51,6 +54,10 @@ int main(){
  g_menu.main.config.mode.value=0;trace.hit=true;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(data.m_head_miss.pending()&&data.m_resolver_state.calls==1&&data.m_missed_shots==1);
  data.m_head_miss.consume();shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();target.sleeping=true;shots.Process();assert(!data.m_head_miss.pending());target.sleeping=false;
  shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);assert(shots.m_shots.front().m_feedback.note_impact(0));shots.Process();assert(!data.m_head_miss.pending());
+ // No impact is reported as pending once; a later impact is still processed.
+ shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);auto& delayed=shots.m_shots.front();globals.m_realtime=2.f;const auto count=shots.logs.size();shots.Process();assert(shots.logs.size()==count+1&&shots.logs.back().find("pending")!=std::string::npos);shots.Process();assert(shots.logs.size()==count+1);delayed.m_impact_pos={50,0,0};assert(delayed.m_feedback.note_impact(2.f));globals.m_realtime=2.3f;shots.Process();assert(shots.logs.back().find("possible resolver / pose")!=std::string::npos);
+ trace.distance=60.f;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(shots.logs.back().find("possible obstruction")!=std::string::npos);
+ trace.hit=false;shots.OnShotFire(&target,50,HITGROUP_HEAD,&record);impact();shots.Process();assert(shots.logs.back().find("spread, pose or obstruction")!=std::string::npos);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='head-miss-') as tmp:

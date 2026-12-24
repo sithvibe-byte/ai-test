@@ -1,0 +1,184 @@
+diff --git a/shots.cpp b/shots.cpp
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -1,6 +1,43 @@
+ #include "includes.h"
+ 
+ Shots g_shots{ };
++
++namespace {
++const char* resolver_hypothesis_name( int value ) {
++    using namespace adaptive_resolver;
++    switch ( value ) {
++    case body: return "body"; case network: return "network"; case mirror: return "mirror";
++    case left: return "left"; case right: return "right"; case back: return "back";
++    case last_move: return "last move"; case velocity_left: return "velocity left";
++    case velocity_right: return "velocity right"; case learned: return "learned";
++    case layer_side: return "layer side"; case layer_opposite: return "layer opposite";
++    case twist_midpoint: return "twist midpoint"; case twist_positive: return "twist positive";
++    case twist_negative: return "twist negative"; case twist_moving: return "twist moving";
++    default: return value >= start_feet_0 && value <= start_feet_7 ? "movement start" : "none / manual";
++    }
++}
++std::string resolver_player_name( int index ) {
++    std::string name = tfm::format( "player #%i", index );
++    player_info_t info{};
++    if ( g_csgo.m_engine && g_csgo.m_engine->GetPlayerInfo( index, &info ) ) {
++        size_t length = 0;
++        while ( length < sizeof( info.m_name ) && length < 24 && info.m_name[ length ] ) ++length;
++        name.assign( info.m_name, length );
++        for ( char& c : name ) if ( c == '\n' || c == '\r' || c == '\t' ) c = ' ';
++        if ( name.empty( ) ) name = tfm::format( "player #%i", index );
++    }
++    return name;
++}
++}
++
++void Shots::LogShot( const ShotRecord& shot, const char* outcome, const std::string& detail ) {
++    const std::string& name = shot.m_log_target_name;
++    const int aimed = shot.m_aimed_hitgroup;
++    const char* group = aimed >= 0 && aimed < static_cast<int>( m_groups.size( ) ) ? m_groups[ aimed ].c_str( ) : "unknown";
++    const int hypothesis = shot.m_record ? shot.m_record->m_resolver_hypothesis : -1;
++    g_notify.add( tfm::format( "[resolver] %s %s | aimed %s | %s | %s\n",
++        outcome, name, group, resolver_hypothesis_name( hypothesis ), detail ) );
++}
+ 
+ void Shots::OnShotFire( Player *target, float damage, int aimed_hitgroup, LagRecord *record ) {
+ 
+@@ -15,6 +52,7 @@
+     // Keep a snapshot: network records can be removed or mutated before events arrive.
+ 	shot.m_record = std::make_shared< LagRecord >( *record );
+     shot.m_target_index = target->index( );
++    shot.m_log_target_name = resolver_player_name( shot.m_target_index );
+     shot.m_resolver_epoch = data->m_resolver_epoch;
+     if ( ++data->m_resolver_ticket == 0 ) ++data->m_resolver_ticket;
+     shot.m_resolver_ticket = data->m_resolver_ticket;
+@@ -25,6 +63,7 @@
+          g_cl.m_weapon_info->m_range > 0.f && g_cl.m_weapon_info->m_range <= 16384.f ) {
+         shot.m_range = g_cl.m_weapon_info->m_range;
+     }
++    shot.m_log_fire_time = g_csgo.m_globals ? g_csgo.m_globals->m_realtime : -1.f;
+ 	shot.m_time = game::TICKS_TO_TIME( g_cl.m_local->m_nTickBase( ) );
+ 	shot.m_lat = g_cl.m_latency;
+ 	shot.m_damage = damage;
+@@ -132,23 +171,47 @@
+     if ( !g_csgo.m_globals || !g_csgo.m_entlist || !g_csgo.m_engine_trace ) return;
+     const float now = g_csgo.m_globals->m_realtime;
+     for ( auto& shot : m_shots ) {
++        // Keep waiting for late network events; absence of impact does not prove a miss.
++        if ( !shot.m_feedback.impact && !shot.m_feedback.hurt && !shot.m_log_waiting &&
++             feature_helpers::is_finite( shot.m_log_fire_time ) && shot.m_log_fire_time >= 0.f &&
++             now >= shot.m_log_fire_time && now - shot.m_log_fire_time >= 1.f ) {
++            shot.m_log_waiting = true;
++            LogShot( shot, "pending", "no impact event received" );
++        }
+         if ( !shot.m_feedback.ready( now ) ) continue;
+         shot.m_feedback.processed = true;
+-        if ( shot.m_feedback.hurt || !shot.m_record || !shot.m_record->m_setup ) continue;
++        if ( shot.m_feedback.hurt ) continue;
++        if ( !shot.m_record || !shot.m_record->m_setup ) {
++            LogShot( shot, "miss?", "record unavailable" );
++            continue;
++        }
+         Player* target = g_csgo.m_entlist->GetClientEntity< Player* >( shot.m_target_index );
+         if ( !target || target != shot.m_target || !target->alive( ) || target->dormant( ) ||
+-            target->m_flSpawnTime( ) != shot.m_target_spawn || shot.m_record->m_player != target ) continue;
++            target->m_flSpawnTime( ) != shot.m_target_spawn || shot.m_record->m_player != target ) {
++            LogShot( shot, "miss?", "target no longer available" );
++            continue;
++        }
+         AimPlayer* data = &g_aimbot.m_players[ shot.m_target_index - 1 ];
+-        if ( data->m_player != target || data->m_resolver_epoch != shot.m_resolver_epoch ) continue;
++        if ( data->m_player != target || data->m_resolver_epoch != shot.m_resolver_epoch ) {
++            LogShot( shot, "miss?", "target history changed" );
++            continue;
++        }
+         vec3_t dir = shot.m_impact_pos - shot.m_pos;
+         const float impact_distance = dir.normalize( );
+-        if ( !feature_helpers::is_finite( impact_distance ) || impact_distance <= .001f ) continue;
++        if ( !feature_helpers::is_finite( impact_distance ) || impact_distance <= .001f ) {
++            LogShot( shot, "miss?", "invalid impact" );
++            continue;
++        }
+         if ( shot.m_aimed_hitgroup == HITGROUP_HEAD ) data->m_head_miss.miss( shot.m_resolver_ticket );
+-        if ( g_menu.main.config.mode.get( ) == 1 ) continue;
++        if ( g_menu.main.config.mode.get( ) == 1 ) {
++            LogShot( shot, "miss?", "analysis unavailable in no-spread mode" );
++            continue;
++        }
+         BackupRecord backup;
+         backup.store( target );
+         if ( !shot.m_record->cache( ) ) {
+             backup.restore( target );
++            LogShot( shot, "miss?", "record could not be restored" );
+             continue;
+         }
+         CGameTrace trace{};
+@@ -157,9 +220,19 @@
+         const float trace_distance = ( trace.m_endpos - shot.m_pos ).length( );
+         const bool intersects = trace.m_entity == target && resolver_feedback::plausible_impact( trace_distance, impact_distance );
+         backup.restore( target );
++        // These are estimates from the recorded pose, not proof of the server-side cause.
++        if ( !intersects ) {
++            LogShot( shot, "miss?", trace.m_entity == target ?
++                "impact before recorded target (possible obstruction)" : "ray missed recorded pose (spread, pose or obstruction)" );
++            continue;
++        }
++        if ( shot.m_aimed_hitgroup != HITGROUP_HEAD || trace.m_hitgroup != HITGROUP_HEAD ||
++             shot.m_record->m_resolver_hypothesis < 0 || shot.m_record->m_resolver_context < 0 ) {
++            LogShot( shot, "miss?", "ray crossed recorded pose; cause unknown" );
++            continue;
++        }
++        LogShot( shot, "miss?", "ray crossed recorded head (possible resolver / pose)" );
+         // Only a head-directed ray through the recorded head is evidence about yaw.
+-        if ( !intersects || shot.m_aimed_hitgroup != HITGROUP_HEAD || trace.m_hitgroup != HITGROUP_HEAD ||
+-             shot.m_record->m_resolver_hypothesis < 0 || shot.m_record->m_resolver_context < 0 ) continue;
+         data->m_resolver_state.add_feedback( shot.m_resolver_ticket, shot.m_record->m_resolver_context,
+             shot.m_record->m_resolver_hypothesis, shot.m_record->m_eye_angles.y, shot.m_record->m_body,
+             shot.m_record->m_network_yaw, shot.m_record->m_sim_time, false );
+@@ -256,6 +329,8 @@
+         if ( feature_helpers::is_finite( delta ) && delta < best_delta ) { best_delta = delta; shot = &candidate; }
+     }
+     if ( !shot || !shot->m_feedback.note_hurt( ) ) return;
++    LogShot( *shot, shot->m_feedback.processed || shot->m_log_waiting ? "late hit" : "hit",
++        tfm::format( "%s for %i (%i remaining)", m_groups[ group ], static_cast<int>( damage ), hp ) );
+     AimPlayer* data = &g_aimbot.m_players[ victim - 1 ];
+     if ( data->m_player != target || data->m_resolver_epoch != shot->m_resolver_epoch ) return;
+     data->m_head_miss.hurt( shot->m_resolver_ticket );
+diff --git a/shots.h b/shots.h
+--- a/shots.h
++++ b/shots.h
+@@ -15,6 +15,9 @@
+     int        m_aimed_hitgroup{};
+     float      m_target_spawn, m_range;
+     vec3_t     m_impact_pos;
++    std::string m_log_target_name;
++    float      m_log_fire_time{};
++    bool       m_log_waiting{};
+     resolver_feedback::shot_state m_feedback;
+ };
+ 
+@@ -45,6 +48,7 @@
+ public:
+ 	void OnShotFire( Player* target, float damage, int aimed_hitgroup, LagRecord* record );
+     void Process( );
++    void LogShot( const ShotRecord& shot, const char* outcome, const std::string& detail );
+     void Reset( );
+ 	void OnImpact( IGameEvent* evt );
+ 	void OnHurt( IGameEvent* evt );
+diff --git a/notify.h b/notify.h
+--- a/notify.h
++++ b/notify.h
+@@ -24,8 +24,10 @@
+ 		// modelled after 'CConPanel::AddToNotify'
+ 		m_notify_text.push_back( std::make_shared< NotifyText >( text, color, time ) );
+ 
+-		if( console )
+-		    g_cl.print( text );
++        if ( console && g_csgo.m_cvar ) {
++            g_csgo.m_cvar->ConsoleColorPrintf( colors::burgundy, XOR( "[supremacy] " ) );
++            g_csgo.m_cvar->ConsoleColorPrintf( colors::white, XOR( "%s" ), text.c_str( ) );
++        }
+ 	}
+ 
+ 	// modelled after 'CConPanel::DrawNotify' and 'CConPanel::ShouldDraw'
