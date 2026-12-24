@@ -37,8 +37,8 @@ struct Player {
 struct LagRecord {int m_lag{1},m_flags{1},m_mode{};bool m_fake_walk{};float m_anim_time{1},m_body{},m_duck{},m_sim_time{1};vec3_t m_origin{50,0,0},m_velocity{3,0,0},m_anim_velocity{};ang_t m_eye_angles{},m_abs_ang{};C_AnimationLayer m_layers[13]{};float m_poses[24]{};bool dormant(){return false;}};
 struct AnimationBackup_t {vec3_t m_origin,m_abs_origin,m_velocity,m_abs_velocity;int m_flags{},m_eflags{};float m_duck{},m_body{};ang_t m_eye_angles,m_abs_angles;float m_poses[24]{};C_AnimationLayer m_layers[13]{};};
 struct Globals {float m_curtime{10},m_frametime{.02f},m_interval{1.f/64.f};int m_frame{5};};struct Csgo {Globals globals;Globals* m_globals{&globals};}g_csgo;
-struct Config {bool get(){return false;}};struct Menu {struct {struct {Config correct;} aimbot;} main;}g_menu;
-struct Resolver {enum Modes {RESOLVE_NONE};bool PrepareMovementFootYaw(Player*,LagRecord*){return false;}bool ShouldOverride(Player*){return false;}void ResolveAngles(Player*,LagRecord*){}}g_resolver;
+struct Config {bool value{};bool get(){return value;}};struct Menu {struct {struct {Config correct;} aimbot;} main;}g_menu;
+struct Resolver {int observations{};void ObserveNetworkRecord(Player*,LagRecord*){++observations;}enum Modes {RESOLVE_NONE};bool PrepareMovementFootYaw(Player*,LagRecord*){return false;}bool ShouldOverride(Player*){return false;}void ResolveAngles(Player*,LagRecord*){}}g_resolver;
 namespace game {void ResetAnimationState(CCSGOPlayerAnimState*){}bool IsFakePlayer(int){return false;}float TICKS_TO_TIME(int n){return n/64.f;}}
 bool change_cache{};
 void update(Player* p){assert(animation_reconstruction::historical_active());p->state.m_frame=99;p->live[0].value=99;p->accessor.m_ReadableBones=90;p->accessor.m_WritableBones=91;p->counter=92;p->setup_time=93.f;p->poses[0]=42.f;p->layers[0].m_weight=.7f;if(change_cache){p->cache.m_pCachedBones=p->other;p->accessor.m_pBones=p->other;}}
@@ -46,8 +46,8 @@ struct Hooks {void (*m_UpdateClientSideAnimation)(Player*){update};}g_hooks;
 struct AimPlayer {Player* m_player{};float m_spawn{1};CCSGOPlayerAnimState m_resolver_anim_state{};bool m_resolver_anim_valid{};std::deque<std::shared_ptr<LagRecord>> m_records;void UpdateAnimations(LagRecord*);};
 '''
 post = r'''
-int main(){Player p;AimPlayer a;a.m_player=&p;auto record=std::make_shared<LagRecord>();a.m_records.push_back(record);a.UpdateAnimations(record.get());
- assert(!animation_reconstruction::historical_active()&&p.live[0].value==1&&p.live[1].value==2&&p.accessor.m_ReadableBones==3&&p.accessor.m_WritableBones==4&&p.counter==7&&p.setup_time==3.f&&p.invalidations==0);
+int main(){Player p;AimPlayer a;g_menu.main.aimbot.correct.value=true;a.m_player=&p;auto record=std::make_shared<LagRecord>();a.m_records.push_back(record);a.UpdateAnimations(record.get());
+ assert(g_resolver.observations==1&&!animation_reconstruction::historical_active()&&p.live[0].value==1&&p.live[1].value==2&&p.accessor.m_ReadableBones==3&&p.accessor.m_WritableBones==4&&p.counter==7&&p.setup_time==3.f&&p.invalidations==0);
  assert(p.origin.x==10&&p.abs_origin.x==11&&p.poses[0]==0&&p.layers[0].m_weight==0&&p.state.m_frame==5&&record->m_poses[0]==42&&a.m_resolver_anim_valid&&a.m_resolver_anim_state.m_frame==99);
  assert(g_csgo.globals.m_curtime==10&&g_csgo.globals.m_frametime==.02f);
  change_cache=true;animation_reconstruction::historical_active()=true;a.UpdateAnimations(record.get());assert(animation_reconstruction::historical_active()&&p.invalidations==1&&p.other[0].value==8);animation_reconstruction::historical_active()=false;

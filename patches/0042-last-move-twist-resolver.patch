@@ -1,0 +1,104 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+index be141fb..ade0b59 100644
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -164,8 +164,11 @@ void AimPlayer::UpdateAnimations( LagRecord *record ) {
+ 
+ 	// The movement-start evidence can also apply when the player is not choking.
+ 	const bool move_start = g_menu.main.aimbot.correct.get( ) && g_resolver.PrepareMovementFootYaw( m_player, record );
+-	if ( fake || move_start || g_resolver.ShouldOverride( m_player ) )
++	if ( fake || move_start || g_resolver.ShouldOverride( m_player ) ) {
+ 		g_resolver.ResolveAngles( m_player, record );
++    } else if ( g_menu.main.aimbot.correct.get( ) ) {
++        g_resolver.ObserveNetworkRecord( m_player, record );
++    }
+ 
+ 	// set stuff before animating.
+ 	m_player->m_vecOrigin( ) = record->m_origin;
+diff --git a/resolver.cpp b/resolver.cpp
+index d4f2b16..7286315 100644
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -286,6 +286,38 @@ bool Resolver::PrepareMovementFootYaw( Player* player, LagRecord* record ) {
+     return result.count > 0;
+ }
+ 
++
++void Resolver::ObserveNetworkRecord( Player* player, LagRecord* record ) {
++    if ( !player || !record || player->index( ) < 1 || player->index( ) > 64 || record->m_player != player ||
++         record->m_pred_time != record->m_sim_time ) return;
++    AimPlayer* data = &g_aimbot.m_players[ player->index( ) - 1 ];
++    if ( data->m_player != player || data->m_records.empty( ) || data->m_records.front( ).get( ) != record ) return;
++    adaptive_resolver::sample sample{};
++    sample.time = record->m_sim_time;
++    sample.eye = record->m_network_yaw;
++    sample.body_yaw = record->m_body;
++    sample.speed = record->m_anim_velocity.length_2d( );
++    sample.away = GetAwayAngle( record );
++    sample.grounded = ( record->m_flags & FL_ONGROUND ) != 0;
++    sample.fake_walk = record->m_fake_walk;
++    sample.position_valid = true;
++    sample.position_x = record->m_origin.x; sample.position_y = record->m_origin.y; sample.position_z = record->m_origin.z;
++    sample.reliable_move = record->m_lag >= 0 && record->m_lag <= 1 && !record->m_shot && !ShouldOverride( player );
++    auto& state = data->m_resolver_state;
++    if ( !adaptive_resolver::valid( sample ) || ( state.have_previous && sample.time == state.last_time ) ) return;
++    const float gap = sample.time - state.last_time;
++    record->m_resolver_body_update = state.have_previous && state.previous_ground && sample.grounded &&
++        gap > 0.f && gap <= .35f && adaptive_resolver::distance( sample.body_yaw, state.previous_body ) > 1.5f;
++    state.observe( sample );
++    if ( adaptive_resolver::classify( sample ) == adaptive_resolver::moving ) {
++        data->m_body_update = record->m_anim_time + .22f;
++        data->m_body_index = 0;
++    } else if ( record->m_resolver_body_update ) {
++        data->m_body_update = record->m_anim_time + 1.1f;
++        data->m_body_index = 0;
++    }
++}
++
+ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+     if ( !player || !record || player->index( ) < 1 || player->index( ) > 64 ) return;
+     AimPlayer* data = &g_aimbot.m_players[ player->index( ) - 1 ];
+@@ -304,6 +336,9 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+     sample.grounded = ( ( predicted ? record->m_pred_flags : record->m_flags ) & FL_ONGROUND ) != 0;
+     sample.fake_walk = record->m_fake_walk;
+     sample.velocity_valid = velocity_valid;
++    const vec3_t position = predicted ? record->m_pred_origin : record->m_origin;
++    sample.position_valid = true;
++    sample.position_x = position.x; sample.position_y = position.y; sample.position_z = position.z;
+     if ( velocity_valid ) sample.velocity_yaw = math::rad_to_deg( std::atan2( velocity.y, velocity.x ) );
+     // Start-cycle evidence is valid only for the original movement-start record.
+     if ( !predicted && !data->m_records.empty( ) && data->m_records.front( ).get( ) == record &&
+@@ -340,20 +375,7 @@ void Resolver::ResolveAngles( Player* player, LagRecord* record ) {
+     }
+ 
+     auto& state = data->m_resolver_state;
+-    if ( network_record && adaptive_resolver::valid( sample ) &&
+-         ( !state.have_previous || sample.time != state.last_time ) ) {
+-        const float gap = sample.time - state.last_time;
+-        record->m_resolver_body_update = state.have_previous && state.previous_ground && sample.grounded &&
+-            gap > 0.f && gap <= .35f && adaptive_resolver::distance( sample.body_yaw, state.previous_body ) > 1.5f;
+-        state.observe( sample );
+-        if ( adaptive_resolver::classify( sample ) == adaptive_resolver::moving ) {
+-            data->m_body_update = record->m_anim_time + .22f;
+-            data->m_body_index = 0;
+-        } else if ( record->m_resolver_body_update ) {
+-            data->m_body_update = record->m_anim_time + 1.1f;
+-            data->m_body_index = 0;
+-        }
+-    }
++    if ( network_record ) ObserveNetworkRecord( player, record );
+     const auto result = state.choose( sample, record->m_resolver_body_update );
+     record->m_resolver_hypothesis = record->m_resolver_context = -1;
+     if ( result.valid ) {
+diff --git a/resolver.h b/resolver.h
+index 69f1cbf..cb0ebfd 100644
+--- a/resolver.h
++++ b/resolver.h
+@@ -31,6 +31,7 @@ public:
+ 
+ 	void MatchShot( AimPlayer* data, LagRecord* record );
+ 	bool PrepareMovementFootYaw( Player* player, LagRecord* record );
++    void ObserveNetworkRecord( Player* player, LagRecord* record );
+ 	void ResolveAngles( Player* player, LagRecord* record );
+ };
+ 

@@ -222,7 +222,13 @@ The `resolver` override key supports hold or toggle mode. It selects the eligibl
 
 <!-- coderabbit-ai-generated-section:v1:81c314a10ea97adc1d31a5be93c89fcc777e768400a0a511e44d7bdb3eafe9af -->
 
-The replacement resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. It detects alternating network yaw patterns, keeps feedback for their phases separate, and can reuse a consistent recent moving offset. Confirmed head hits and plausible head misses provide short-lived feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. <!-- coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1bc9bef1615590c87da393187ffb452312e7caa6f84ce6f06cc59b5589e30b45 -->
+
+The resolver ranks per-player yaw hypotheses separately for standing, moving, fake-walking and airborne records. When `correct anti-aim` is enabled, it tracks reliable unchoked movement updates even when those records do not need angle correction. A recent last-moving yaw can be used near the recorded position, and newer unreliable movement invalidates it. Alternating yaw detection groups repeated phase updates and can add a midpoint candidate; confirmed head hits and plausible head misses provide phase-specific feedback. Manual overrides and short-lag firing angles retain priority; feedback is cleared across dormancy, respawn and player changes. These are heuristics and need in-game testing.
+
+<!-- /coderabbit-ai-generated:v1 --> <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:4cab5c637efe699b5b282b23694478d22b381a92adbcc8c1aae4fe555bc0b97a -->
 

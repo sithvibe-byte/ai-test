@@ -28,7 +28,7 @@ struct Player {int id{1};CCSGOPlayerAnimState state{};int index(){return id;}CCS
 struct LagRecord {
  Player* m_player{};int m_flags{1},m_pred_flags{1},m_lag{1};bool m_dormant{},m_fake_walk{},m_shot{},m_resolver_body_update{};
  float m_sim_time{1},m_pred_time{1},m_anim_time{1},m_network_yaw{20},m_body{},m_away{};
- vec3_t m_velocity{},m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
+ vec3_t m_origin{},m_pred_origin{},m_velocity{},m_anim_velocity{},m_pred_velocity{},m_eye_angles{};std::array<Layer,13> m_layers{};
  std::array<float,8> m_start_feet_yaw{};int m_start_feet_count{},m_resolver_hypothesis{},m_resolver_context{},m_mode{};unsigned m_start_feet_mask{};
 };
 struct AimPlayer{Player* m_player{};std::deque<std::shared_ptr<LagRecord>>m_records;adaptive_resolver::state m_resolver_state{};float m_body_update{};int m_body_index{};};
@@ -37,7 +37,7 @@ struct Globals{float m_interval{1.f/64.f};};struct Csgo{Globals globals;Globals*
 struct Config{float get(){return 30.f;}};struct Menu{struct{struct{Config override_yaw;}resolver_extra;}main;}g_menu;
 namespace math{float rad_to_deg(float x){return x*57.2957795f;}void NormalizeAngle(float& x){x=foot_yaw::normalized_yaw(x);}}
 namespace Modes{enum{RESOLVE_BODY,RESOLVE_WALK,RESOLVE_AIR,RESOLVE_STAND,RESOLVE_SHOT};}
-struct Resolver {bool overridden{};struct {float yaw{30.f};} m_override_yaw;bool ShouldOverride(Player*){return overridden;}void MatchShot(AimPlayer*,LagRecord*){}float GetAwayAngle(LagRecord*){return 0;}bool PrepareMovementFootYaw(Player*,LagRecord*);void ResolveAngles(Player*,LagRecord*);};
+struct Resolver {bool overridden{};struct {float yaw{30.f};} m_override_yaw;bool ShouldOverride(Player*){return overridden;}void MatchShot(AimPlayer*,LagRecord*){}float GetAwayAngle(LagRecord*){return 0;}bool PrepareMovementFootYaw(Player*,LagRecord*);void ObserveNetworkRecord(Player*,LagRecord*);void ResolveAngles(Player*,LagRecord*);};
 foot_yaw::tags supplied_tags{};bool tags_available{true};
 bool movement_tags(Player*,int sequence,foot_yaw::tags& tags){tags=supplied_tags;return tags_available&&sequence==24;}
 '''
@@ -70,6 +70,11 @@ int main(){
  data.m_resolver_state.clear();previous->m_dormant=true;resolver.ResolveAngles(&player,current.get());assert(current->m_resolver_hypothesis!=adaptive_resolver::layer_side);
  previous->m_dormant=false;current->m_shot=true;current->m_lag=1;resolver.ResolveAngles(&player,current.get());assert(current->m_mode==Modes::RESOLVE_SHOT&&current->m_eye_angles.y==20.f);
  resolver.overridden=true;resolver.ResolveAngles(&player,current.get());assert(current->m_eye_angles.y==30.f&&current->m_resolver_hypothesis==-1);
+ // Observe ordinary unchoked moving records even before a record requires resolving.
+ resolver.overridden=false;data.m_resolver_state.clear();auto first=std::make_shared<LagRecord>();first->m_player=&player;first->m_sim_time=first->m_pred_time=10.f;first->m_anim_time=10.f;first->m_lag=1;first->m_body=30.f;first->m_origin={10,0,0};first->m_pred_origin=first->m_origin;first->m_anim_velocity={100,0,0};data.m_records={first};resolver.ObserveNetworkRecord(&player,first.get());
+ auto last=std::make_shared<LagRecord>(*first);last->m_sim_time=last->m_pred_time=10.1f;last->m_anim_time=10.1f;last->m_body=50.f;last->m_origin={20,0,0};last->m_pred_origin=last->m_origin;data.m_records.push_front(last);resolver.ObserveNetworkRecord(&player,last.get());assert(data.m_resolver_state.last_move_yaw==50.f);
+ auto stopped=std::make_shared<LagRecord>(*last);stopped->m_sim_time=stopped->m_pred_time=10.5f;stopped->m_anim_time=10.5f;stopped->m_body=90.f;stopped->m_origin={21,0,0};stopped->m_pred_origin=stopped->m_origin;stopped->m_anim_velocity={0,0,0};data.m_records.push_front(stopped);resolver.ResolveAngles(&player,stopped.get());assert(stopped->m_resolver_hypothesis==adaptive_resolver::last_move&&stopped->m_eye_angles.y==50.f);
+ stopped->m_pred_time=11.f;stopped->m_pred_origin={200,0,0};resolver.ResolveAngles(&player,stopped.get());assert(stopped->m_resolver_hypothesis!=adaptive_resolver::last_move);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='csgo-foot-yaw-') as tmp:

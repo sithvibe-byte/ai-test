@@ -91,6 +91,53 @@ int main( ) {
     assert( player.choose( s, false ).candidate != learned ); // inconsistent moving offsets are not reused
     player.clear( );
 
+    // Trust the latest unchoked movement and reject stale, distant, or untrusted records.
+    sample move{ 40.f, 10.f, 30.f, 100.f, 0.f, 0.f, true, false, true };
+    move.position_valid = true; move.position_x = 10.f; player.observe( move );
+    move.time = 40.1f; move.body_yaw = 50.f; move.position_x = 20.f; player.observe( move );
+    assert( player.have_last_move && player.last_move_yaw == 50.f );
+    sample stopped = move; stopped.time = 40.5f; stopped.speed = 0.f; stopped.body_yaw = 90.f; stopped.position_x = 21.f;
+    decision last = player.choose( stopped, false );
+    assert( last.candidate == last_move && last.yaw == 50.f );
+    stopped.position_x = 200.f; assert( player.choose( stopped, false ).candidate != last_move );
+    stopped.position_x = 21.f; stopped.time = 41.7f; assert( player.choose( stopped, false ).candidate != last_move );
+    move.time = 40.2f; move.reliable_move = false; player.observe( move );
+    assert( !player.have_last_move && player.moving_count == 0 );
+    player.clear( );
+    move.time = 50.f; move.reliable_move = true; player.observe( move );
+    move.time = 50.1f; move.speed = 2.f; move.body_yaw = 120.f; player.observe( move );
+    assert( player.have_last_move && player.last_move_yaw == 50.f );
+    player.clear( );
+
+    // Alternating phases can each persist for more than one network record.
+    sample twist{ 60.f, 40.f, 0.f, 0.f, 0.f, 0.f, true, false, false };
+    const float phases[] = { 40.f, 41.f, 100.f, 101.f, 40.f, 42.f, 100.f, 99.f };
+    for ( float yaw : phases ) { twist.eye = yaw; player.observe( twist ); twist.time += .05f; }
+    assert( player.alternates() );
+    twist.time -= .05f;
+    decision middle = player.choose( twist, false );
+    assert( middle.candidate == twist_midpoint && distance( middle.yaw, 70.f ) < .01f );
+    player.add_feedback( 63, middle.movement, middle.candidate, middle.yaw, twist.body_yaw, twist.eye, twist.time, false );
+    assert( distance( player.choose( twist, false ).yaw, middle.yaw ) > 12.f );
+    twist.time += .05f; twist.eye = 40.f; player.observe( twist );
+    assert( player.alternates() && player.choose( twist, false ).candidate == twist_midpoint );
+    twist.time += 1.f; player.observe( twist ); assert( !player.alternates() );
+    player.clear( );
+    twist.time = 65.f; const float small[] = {10.f, 25.f, 10.f, 25.f};
+    for ( float yaw : small ) { twist.eye = yaw; player.observe( twist ); twist.time += .05f; }
+    assert( !player.alternates() );
+    player.clear( );
+    twist.time = 66.f; const float incomplete[] = {40.f, 100.f, 40.f};
+    for ( float yaw : incomplete ) { twist.eye = yaw; player.observe( twist ); twist.time += .05f; }
+    assert( !player.alternates() );
+    twist.eye = 100.f; twist.speed = 100.f; player.observe( twist ); assert( !player.alternates() );
+    player.clear( );
+    twist.speed = 0.f;
+    twist.time = 70.f; const float wrapped[] = {170.f, -130.f, 170.f, -130.f};
+    for ( float yaw : wrapped ) { twist.eye = yaw; player.observe( twist ); twist.time += .05f; }
+    twist.time -= .05f; assert( player.alternates() && distance( player.choose( twist, false ).yaw, -160.f ) < .01f );
+    player.clear( );
+
     s = { 20.f, -179.f, 179.f, 100.f, 0.f, 0.f, true, false, true };
     player.observe( s );
     first = player.choose( s, false );

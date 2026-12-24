@@ -10,7 +10,7 @@ namespace adaptive_resolver {
 enum context { standing, moving, fakewalking, airborne, context_count };
 enum hypothesis { body, network, mirror, left, right, back, last_move, velocity_left, velocity_right, learned,
     start_feet_0, start_feet_1, start_feet_2, start_feet_3, start_feet_4, start_feet_5, start_feet_6, start_feet_7,
-    layer_side, layer_opposite, hypothesis_count };
+    layer_side, layer_opposite, twist_midpoint, hypothesis_count };
 
 inline float angle( float value ) {
     value = std::fmod( value, 360.f );
@@ -57,6 +57,8 @@ struct sample {
     unsigned start_feet_mask{};
     float layer_offset{};
     bool layer_valid{};
+    bool reliable_move{ true }, position_valid{};
+    float position_x{}, position_y{}, position_z{};
 };
 struct feedback {
     std::uint32_t ticket{};
@@ -76,7 +78,10 @@ inline bool valid( const sample& s ) {
         feature_helpers::is_finite( s.body_yaw ) && std::fabs( s.body_yaw ) <= 720.f &&
         feature_helpers::is_finite( s.speed ) && s.speed >= 0.f && s.speed <= 2000.f &&
         feature_helpers::is_finite( s.away ) && std::fabs( s.away ) <= 720.f &&
-        ( !s.velocity_valid || ( feature_helpers::is_finite( s.velocity_yaw ) && std::fabs( s.velocity_yaw ) <= 720.f ) );
+        ( !s.velocity_valid || ( feature_helpers::is_finite( s.velocity_yaw ) && std::fabs( s.velocity_yaw ) <= 720.f ) ) &&
+        ( !s.position_valid || ( feature_helpers::is_finite( s.position_x ) && feature_helpers::is_finite( s.position_y ) &&
+            feature_helpers::is_finite( s.position_z ) && std::fabs( s.position_x ) <= 1000000.f &&
+            std::fabs( s.position_y ) <= 1000000.f && std::fabs( s.position_z ) <= 1000000.f ) );
 }
 inline context classify( const sample& s ) {
     return !s.grounded ? airborne : s.fake_walk ? fakewalking : s.speed > .1f ? moving : standing;
@@ -86,7 +91,8 @@ struct state {
     static constexpr int feedback_capacity = 32;
     bool have_previous{}, have_last_move{};
     float last_time{}, previous_body{}, last_move_yaw{}, last_move_time{};
-    bool previous_ground{};
+    bool previous_ground{}, last_position_valid{};
+    float last_position_x{}, last_position_y{}, last_position_z{};
     float deltas[ 4 ]{}, delta_times[ 4 ]{};
     int delta_contexts[ 4 ]{};
     int delta_count{}, next_feedback{};
@@ -104,19 +110,31 @@ struct state {
             have_last_move = false;
             moving_count = 0;
         }
-        for ( int i = 3; i > 0; --i ) {
-            deltas[ i ] = deltas[ i - 1 ]; delta_times[ i ] = delta_times[ i - 1 ]; delta_contexts[ i ] = delta_contexts[ i - 1 ];
+        const float delta = angle( s.eye - s.body_yaw );
+        const context movement = classify( s );
+        // Keep distinct phases rather than letting repeated packets erase the pattern.
+        if ( delta_count && delta_contexts[ 0 ] == movement && distance( delta, deltas[ 0 ] ) <= 12.f ) {
+            delta_times[ 0 ] = s.time;
+        } else {
+            for ( int i = 3; i > 0; --i ) {
+                deltas[ i ] = deltas[ i - 1 ]; delta_times[ i ] = delta_times[ i - 1 ]; delta_contexts[ i ] = delta_contexts[ i - 1 ];
+            }
+            deltas[ 0 ] = delta;
+            delta_times[ 0 ] = s.time;
+            delta_contexts[ 0 ] = movement;
+            delta_count = std::min( delta_count + 1, 4 );
         }
-        deltas[ 0 ] = angle( s.eye - s.body_yaw );
-        delta_times[ 0 ] = s.time;
-        delta_contexts[ 0 ] = classify( s );
-        delta_count = std::min( delta_count + 1, 4 );
-        if ( classify( s ) == moving ) {
-            have_last_move = true; last_move_yaw = angle( s.body_yaw ); last_move_time = s.time;
-            if ( s.speed >= 5.f ) {
+        if ( movement == moving && s.speed >= 5.f ) {
+            if ( s.reliable_move ) {
+                have_last_move = true; last_move_yaw = angle( s.body_yaw ); last_move_time = s.time;
+                last_position_valid = s.position_valid;
+                last_position_x = s.position_x; last_position_y = s.position_y; last_position_z = s.position_z;
                 for ( int i = 3; i > 0; --i ) { moving_offsets[ i ] = moving_offsets[ i - 1 ]; moving_times[ i ] = moving_times[ i - 1 ]; }
                 moving_offsets[ 0 ] = angle( s.body_yaw - s.eye ); moving_times[ 0 ] = s.time;
                 moving_count = std::min( moving_count + 1, 4 );
+            } else {
+                // A newer untrusted movement record makes the old moving yaw stale.
+                have_last_move = false; last_position_valid = false; moving_count = 0;
             }
         }
         previous_ground = s.grounded;
@@ -172,15 +190,19 @@ struct state {
             out.valid = true; out.candidate = body; out.yaw = angle( s.body_yaw ); return out;
         }
 
-        const bool last_valid = have_last_move && s.time >= last_move_time && s.time - last_move_time <= 1.5f;
+        const float dx = s.position_x - last_position_x, dy = s.position_y - last_position_y, dz = s.position_z - last_position_z;
+        const bool position_matches = ( !s.position_valid && !last_position_valid ) ||
+            ( s.position_valid && last_position_valid && dx * dx + dy * dy + dz * dz <= 64.f * 64.f );
+        const bool last_valid = have_last_move && position_matches && s.time >= last_move_time && s.time - last_move_time <= 1.5f;
         float moving_offset{};
-        const bool learned_valid = movement != moving && stable_moving_offset( s.time, moving_offset );
+        const bool learned_valid = movement != moving && last_valid && stable_moving_offset( s.time, moving_offset );
+        const float twist_center = out.alternating ? angle( s.body_yaw + deltas[ 0 ] + angle( deltas[ 1 ] - deltas[ 0 ] ) * .5f ) : s.body_yaw;
         const float candidates[ hypothesis_count ] = {
             s.body_yaw, s.eye, 2.f * s.body_yaw - s.eye, s.body_yaw + 58.f, s.body_yaw - 58.f,
             s.away + 180.f, last_move_yaw, s.velocity_yaw + 90.f, s.velocity_yaw - 90.f, s.eye + moving_offset,
             s.start_feet_yaw[ 0 ], s.start_feet_yaw[ 1 ], s.start_feet_yaw[ 2 ], s.start_feet_yaw[ 3 ],
             s.start_feet_yaw[ 4 ], s.start_feet_yaw[ 5 ], s.start_feet_yaw[ 6 ], s.start_feet_yaw[ 7 ],
-            s.eye + s.layer_offset, s.eye - s.layer_offset
+            s.eye + s.layer_offset, s.eye - s.layer_offset, twist_center
         };
         float best = -1000.f;
         for ( int i = 0; i < hypothesis_count; ++i ) {
@@ -190,6 +212,7 @@ struct state {
             if ( ( i == layer_side || i == layer_opposite ) &&
                  ( !s.layer_valid || !s.grounded || !feature_helpers::is_finite( s.layer_offset ) ||
                    std::fabs( s.layer_offset ) <= .001f || std::fabs( s.layer_offset ) > 60.f ) ) continue;
+            if ( i == twist_midpoint && !out.alternating ) continue;
             if ( ( i == last_move && !last_valid ) || ( i == learned && !learned_valid ) ||
                  ( ( i == velocity_left || i == velocity_right ) && ( movement != airborne || !s.velocity_valid ) ) ) continue;
             const float yaw = angle( candidates[ i ] );
@@ -198,6 +221,8 @@ struct state {
                 i == learned ? 1.25f : i == last_move ? 1.1f : i == back ? .7f : .4f;
             if ( i >= start_feet_0 && i <= start_feet_7 ) score = s.start_feet_count == 1 ? 3.25f : 2.75f;
             if ( i == layer_side ) score = movement == moving ? 3.1f : 1.35f;
+            if ( i == last_move && !learned_valid && movement == standing && s.time - last_move_time <= .22f ) score = 1.6f;
+            if ( i == twist_midpoint ) score = distance( yaw, s.body_yaw ) <= 12.f ? -.1f : ( movement == moving ? 3.05f : 1.5f );
             if ( out.alternating && i == mirror ) score += .5f;
             if ( movement == airborne && ( i == velocity_left || i == velocity_right ) ) score += .5f;
             for ( const auto& event : events ) {
