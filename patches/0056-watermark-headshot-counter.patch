@@ -1,0 +1,60 @@
+diff --git a/client.cpp b/client.cpp
+--- a/client.cpp
++++ b/client.cpp
+@@ -30,7 +30,7 @@
+ 	// get tickrate.
+ 	int rate = ( int ) std::round( 1.f / g_csgo.m_globals->m_interval );
+ 
+-	std::string text = tfm::format( XOR( "supremacy | rtt: %ims | rate: %i | %s" ), ms, rate, time.str( ).data( ) );
++	std::string text = tfm::format( XOR( "aipower.net | ai taps: %u | rtt: %ims | rate: %i | %s" ), m_headshot_kills, ms, rate, time.str( ).data( ) );
+ 	render::FontSize_t size = render::hud.size( text );
+ 
+ 	// background.
+diff --git a/client.h b/client.h
+--- a/client.h
++++ b/client.h
+@@ -87,6 +87,7 @@
+ 	int      m_server_tick;
+ 	int      m_arrival_tick;
+ 	int      m_width, m_height;
++    std::uint32_t m_headshot_kills{}; // Session count; resets when the DLL is reloaded.
+ 
+ 	// usercommand variables.
+ 	CUserCmd* m_cmd;
+diff --git a/events.cpp b/events.cpp
+--- a/events.cpp
++++ b/events.cpp
+@@ -1,4 +1,5 @@
+ #include "includes.h"
++#include <limits>
+ 
+ Listener g_listener{};;
+ 
+@@ -131,12 +131,22 @@
+ }
+ 
+ void events::player_death( IGameEvent* evt ) {
+-	// get index of player that died.
+-	int index = g_csgo.m_engine->GetPlayerForUserID( evt->m_keys->FindKey( HASH( "userid" ) )->GetInt( ) );
++    if ( !evt || !evt->m_keys || !g_csgo.m_engine ) return;
++    auto* victim_key = evt->m_keys->FindKey( HASH( "userid" ) );
++    if ( !victim_key ) return;
++    const int index = g_csgo.m_engine->GetPlayerForUserID( victim_key->GetInt( ) );
++    if ( index < 1 || index > 64 ) return;
+ 
+-	// reset opacity scale.
+-	g_visuals.m_opacities[ index - 1 ] = 0.f;
+-	g_visuals.m_draw[ index - 1 ] = false;
++    auto* attacker_key = evt->m_keys->FindKey( HASH( "attacker" ) );
++    auto* headshot_key = evt->m_keys->FindKey( HASH( "headshot" ) );
++    const int local = g_csgo.m_engine->GetLocalPlayer( );
++    if ( local >= 1 && local <= 64 && index != local && attacker_key && headshot_key &&
++         g_csgo.m_engine->GetPlayerForUserID( attacker_key->GetInt( ) ) == local && headshot_key->GetBool( ) &&
++         g_cl.m_headshot_kills < std::numeric_limits< std::uint32_t >::max( ) )
++        ++g_cl.m_headshot_kills;
++
++    g_visuals.m_opacities[ index - 1 ] = 0.f;
++    g_visuals.m_draw[ index - 1 ] = false;
+ }
+ 
+ void events::player_given_c4( IGameEvent* evt ) {
