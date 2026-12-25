@@ -29,7 +29,7 @@ struct key_state {
     bool previous{}, latched{};
     bool update(int binding, int selection, bool down, bool menu_open) {
         if (key != binding || mode != selection) {
-            key = binding; mode = selection; previous = down; latched = false;
+            key = binding; mode = selection; previous = menu_open && down; latched = false;
         }
         if (binding <= 0 || binding > 254 || (selection != 0 && selection != 1)) {
             previous = false; latched = false; return false;

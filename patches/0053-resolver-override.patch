@@ -1,0 +1,193 @@
+diff --git a/aimbot.cpp b/aimbot.cpp
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -261,6 +261,8 @@
+ 		if ( insert ) {
+             // A PVS gap breaks continuity of the reconstructed animation and resolver state.
+             m_resolver_anim_valid = false;
++            m_override_base_valid = m_override_anim_valid = false;
++            m_override_source.reset( ); m_override_record.reset( );
+             ++m_resolver_epoch;
+             m_resolver_state.clear( );
+             m_resolver_ticket = 0;
+@@ -296,6 +298,9 @@
+ 		// mark as non dormant.
+ 		current->m_dormant = false;
+ 
++        m_override_source.reset( ); m_override_record.reset( );
++        m_override_base_anim = m_resolver_anim_state;
++        m_override_base_valid = m_resolver_anim_valid;
+ 		// update animations on current record.
+ 		// call resolver.
+ 		UpdateAnimations( current );
+@@ -313,6 +318,38 @@
+ 		m_records.pop_back( );
+ }
+ 
++LagRecord* AimPlayer::GetOverrideRecord( ) {
++    if ( !g_resolver.ShouldOverride( m_player ) || m_records.empty( ) || m_player->dormant( ) ) return nullptr;
++    const auto& source = m_records.front( );
++    if ( !source || source->dormant( ) || !source->m_setup || source->immune( ) ) return nullptr;
++    if ( m_override_source == source && m_override_record && m_override_record->m_setup &&
++         g_resolver.MatchesOverride( m_player, m_override_record.get( ) ) ) return m_override_record.get( );
++    CCSGOPlayerAnimState* live = m_player->m_PlayerAnimState( );
++    if ( !live ) return nullptr;
++    // Rebuild from the animation state before this network record; repeated drags
++    // must not advance the saved resolver animation or change the network record.
++    const auto saved_state = m_resolver_anim_state;
++    const bool saved_valid = m_resolver_anim_valid;
++    m_resolver_anim_state = m_override_base_anim;
++    m_resolver_anim_valid = m_override_base_valid;
++    auto candidate = std::make_shared< LagRecord >( *source );
++    candidate->m_setup = false;
++    UpdateAnimations( candidate.get( ) );
++    bool built = false;
++    if ( m_resolver_anim_valid && g_resolver.MatchesOverride( m_player, candidate.get( ) ) ) {
++        animation_reconstruction::scoped_state< CCSGOPlayerAnimState > guard( *live, m_resolver_anim_state, m_resolver_anim_valid );
++        built = g_bones.setup( m_player, nullptr, candidate.get( ) );
++    }
++    m_override_anim = m_resolver_anim_state;
++    m_override_anim_valid = built && m_resolver_anim_valid;
++    m_resolver_anim_state = saved_state;
++    m_resolver_anim_valid = saved_valid;
++    if ( !built ) { m_override_source.reset( ); m_override_record.reset( ); return nullptr; }
++    m_override_source = source;
++    m_override_record = candidate;
++    return candidate.get( );
++}
++
+ void AimPlayer::OnRoundStart( Player *player ) {
+     this->reset( );
+ 	m_player	   = player;
+diff --git a/aimbot.h b/aimbot.h
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -52,6 +52,9 @@
+ 	float	  m_spawn;
+     CCSGOPlayerAnimState m_resolver_anim_state{};
+     bool m_resolver_anim_valid{};
++    CCSGOPlayerAnimState m_override_base_anim{}, m_override_anim{};
++    bool m_override_base_valid{}, m_override_anim_valid{};
++    std::shared_ptr< LagRecord > m_override_source, m_override_record;
+ 	records_t m_records;
+ 	LagRecord m_predicted_record{};
+ 
+@@ -72,6 +75,7 @@
+ 	std::deque< float > m_prefer_air;
+ public:
+ 	void UpdateAnimations( LagRecord* record );
++    LagRecord* GetOverrideRecord( );
+ 	void OnNetUpdate( Player* player );
+ 	void OnRoundStart( Player* player );
+ 	void SetupHitboxes( LagRecord* record, bool history, bool prefer_body = false );
+@@ -89,6 +93,8 @@
+         m_resolver_ticket = 0;
+         m_head_miss.consume( );
+         m_resolver_anim_valid = false;
++        m_override_base_valid = m_override_anim_valid = false;
++        m_override_source.reset( ); m_override_record.reset( );
+ 		m_player       = nullptr;
+ 		m_spawn        = 0.f;
+ 		m_shots        = 0;
+diff --git a/client.cpp b/client.cpp
+--- a/client.cpp
++++ b/client.cpp
+@@ -70,7 +70,6 @@
+ 	g_csgo.m_engine->GetScreenSize( m_width, m_height );
+ 
+ 	// render stuff.
+-	g_resolver.DrawOverride( );
+ 	g_movement.DrawPeekMarker( );
+ 	g_hvh.DrawManual( );
+ 	g_visuals.think( );
+@@ -84,6 +83,7 @@
+ 	g_gui.think( );
+     // GUI::think refreshes key states and menu visibility.
+     g_resolver.UpdateOverride( );
++    g_resolver.DrawOverride( );
+ }
+ 
+ void Client::OnMapload( ) {
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -29,7 +29,9 @@
+ 
+ 	// Predict on per-player storage so saved network bones and poses stay unchanged.
+ 	LagRecord* source = data->m_records[ 0 ].get( );
+-	data->m_predicted_record = *source;
++    LagRecord* selected = g_resolver.ShouldOverride( data->m_player ) ? data->GetOverrideRecord( ) : source;
++    if ( !selected ) return nullptr;
++	data->m_predicted_record = *selected;
+ 	LagRecord* record = &data->m_predicted_record;
+ 
+     // Wait for bones rebuilt with the selected manual angle before predicting.
+@@ -136,7 +138,9 @@
+ 	CCSGOPlayerAnimState backup{};
+ 	if( state ) {
+ 		std::memcpy( &backup, state, sizeof( CCSGOPlayerAnimState ) );
+-        if ( data->m_resolver_anim_valid )
++        if ( g_resolver.ShouldOverride( data->m_player ) && data->m_override_anim_valid )
++            std::memcpy( state, &data->m_override_anim, sizeof( CCSGOPlayerAnimState ) );
++        else if ( data->m_resolver_anim_valid )
+             std::memcpy( state, &data->m_resolver_anim_state, sizeof( CCSGOPlayerAnimState ) );
+     }
+ 
+diff --git a/resolver.cpp b/resolver.cpp
+--- a/resolver.cpp
++++ b/resolver.cpp
+@@ -77,19 +77,18 @@
+     const vec3_t start = m_override_target->WorldSpaceCenter( );
+     if ( !feature_helpers::is_finite( start.x ) || !feature_helpers::is_finite( start.y ) ||
+          !feature_helpers::is_finite( start.z ) ) return;
+-    const float yaw = math::deg_to_rad( m_override_yaw.yaw );
+-    const vec3_t tip = start + vec3_t{ std::cos( yaw ) * 42.f, std::sin( yaw ) * 42.f, 0.f };
+-    const float left = yaw + math::deg_to_rad( 150.f );
+-    const float right = yaw - math::deg_to_rad( 150.f );
+-    const vec3_t wing_left = tip + vec3_t{ std::cos( left ) * 10.f, std::sin( left ) * 10.f, 0.f };
+-    const vec3_t wing_right = tip + vec3_t{ std::cos( right ) * 10.f, std::sin( right ) * 10.f, 0.f };
+-    vec2_t a, b, c, d;
+-    if ( !render::WorldToScreen( start, a ) || !render::WorldToScreen( tip, b ) ||
+-         !render::WorldToScreen( wing_left, c ) || !render::WorldToScreen( wing_right, d ) ) return;
+-    if ( !feature_helpers::is_finite( a.x ) || !feature_helpers::is_finite( a.y ) ||
+-         !feature_helpers::is_finite( b.x ) || !feature_helpers::is_finite( b.y ) ||
+-         !feature_helpers::is_finite( c.x ) || !feature_helpers::is_finite( c.y ) ||
+-         !feature_helpers::is_finite( d.x ) || !feature_helpers::is_finite( d.y ) ) return;
++    vec2_t a;
++    if ( !render::WorldToScreen( start, a ) || !feature_helpers::is_finite( a.x ) || !feature_helpers::is_finite( a.y ) ) return;
++    // Top-down direction relative to the camera remains visible even when the
++    // selected direction points straight toward or away from the viewer.
++    ang_t view{};
++    g_csgo.m_engine->GetViewAngles( view );
++    if ( !feature_helpers::is_finite( view.y ) ) return;
++    const float yaw = math::deg_to_rad( m_override_yaw.yaw - view.y );
++    const float dx = -std::sin( yaw ), dy = -std::cos( yaw );
++    const vec2_t b{ a.x + dx * 26.f, a.y + dy * 26.f };
++    const vec2_t c{ b.x - dx * 8.f - dy * 5.f, b.y - dy * 8.f + dx * 5.f };
++    const vec2_t d{ b.x - dx * 8.f + dy * 5.f, b.y - dy * 8.f - dx * 5.f };
+     const Color color{ 255, 205, 65, 255 };
+     render::line( a, b, color );
+     render::line( b, c, color );
+@@ -101,6 +100,10 @@
+ 
+ 	if( data->m_records.empty( ) )
+ 		return nullptr;
++    if ( ShouldOverride( data->m_player ) ) {
++        LagRecord* selected = data->GetOverrideRecord( );
++        return selected && selected->valid( ) ? selected : nullptr;
++    }
+ 
+     first_valid = nullptr;
+     preferred = nullptr;
+@@ -115,11 +118,6 @@
+         // get current record.
+         current = it.get( );
+ 
+-        // A manual override must use freshly reconstructed bones, not an older
+-        // preferred record that was resolved at a different angle.
+-        if ( ShouldOverride( data->m_player ) ) {
+-            return MatchesOverride( data->m_player, current ) ? current : nullptr;
+-        }
+         // A short-lag firing record remains the strongest direct observation.
+         if ( current->m_shot && current->m_lag >= 0 && current->m_lag <= 1 )
+             return current;

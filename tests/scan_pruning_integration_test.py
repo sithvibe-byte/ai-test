@@ -23,6 +23,7 @@ pre = r'''
 #include <memory>
 #include <vector>
 #include "hitscan_math.h"
+#include "feature_helpers.h"
 constexpr int ZEUS=100,AUG=101,SG553=102,WEAPONTYPE_SNIPER_RIFLE=99,REVOLVER=103,IN_JUMP=1,IN_ATTACK=2,IN_ATTACK2=4;
 struct vec3_t {float x{},y{},z{};vec3_t operator-(vec3_t b)const{return{x-b.x,y-b.y,z-b.z};}float length()const{return std::sqrt(x*x+y*y+z*z);}bool operator==(vec3_t b)const{return x==b.x&&y==b.y&&z==b.z;}};
 struct ang_t {float x{},y{},z{};};
@@ -47,7 +48,7 @@ struct LagComp {LagRecord* StartPrediction(AimPlayer* p){return p->predicted;}}g
 struct Resolver {LagRecord* FindIdealRecord(AimPlayer* p){return p->m_records.front().get();}LagRecord* FindLastRecord(AimPlayer* p){return p->m_records.size()>1?p->m_records.back().get():nullptr;}}g_resolver;
 namespace math {void VectorAngles(vec3_t p,ang_t& out){out={p.x,p.y,p.z};}float GetFOV(ang_t,vec3_t,vec3_t aim){return std::fabs(aim.x);}}
 struct Aimbot {
- unsigned m_body_preference_shots{};std::vector<AimPlayer*>m_targets;Player* m_target{};vec3_t m_aim{};float m_damage{};int m_hitgroup{};LagRecord* m_record{};ang_t m_angle{};bool m_stop{};
+ unsigned m_body_preference_shots{};std::vector<AimPlayer*>m_targets;Player* m_target{};vec3_t m_aim{};float m_damage{};int m_hitgroup{};LagRecord* m_record{};ang_t m_angle{};bool m_stop{},m_best_lethal{};
  float m_best_dist{std::numeric_limits<float>::max()},m_best_fov{181},m_best_damage{},m_best_lag{std::numeric_limits<float>::max()},m_best_height{std::numeric_limits<float>::max()};int m_best_hp{101};
  bool CanImproveRecord(LagRecord*)const;bool SelectTarget(LagRecord*,const vec3_t&,float);bool CheckHitchance(Player*,ang_t,int,const HitscanData_t&){return true;}void find();void Baseline();
 };

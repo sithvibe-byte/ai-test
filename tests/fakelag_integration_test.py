@@ -23,12 +23,12 @@ struct vec3_t { float x{},y{},z{}; vec3_t operator-(const vec3_t& b)const{return
 struct ang_t {float x{},y{},z{};};struct CCSGOPlayerAnimState{int frame{};};
 struct Player {CCSGOPlayerAnimState state{77};bool asleep{}; bool dormant(){return asleep;} CCSGOPlayerAnimState* m_PlayerAnimState(){return &state;}float m_flMaxspeed(){return 260;}};
 struct LagRecord {Player* m_player{}; vec3_t m_origin{},m_velocity{},m_pred_origin{},m_pred_velocity{}; ang_t m_eye_angles{};float m_sim_time{},m_pred_time{};int m_tick{},m_flags{},m_pred_flags{},bone{5},pose{3};bool m_broke_lc{},m_setup{true},asleep{};bool dormant()const{return asleep;}void predict(){m_broke_lc=false;m_pred_origin=m_origin;m_pred_velocity=m_velocity;m_pred_flags=m_flags;m_pred_time=m_sim_time;}void invalidate(){m_setup=false;}};
-struct AimPlayer{Player* m_player{};std::deque<std::shared_ptr<LagRecord>> m_records;LagRecord m_predicted_record{};CCSGOPlayerAnimState m_resolver_anim_state{};bool m_resolver_anim_valid{};};
+struct AimPlayer{Player* m_player{};std::deque<std::shared_ptr<LagRecord>> m_records;LagRecord m_predicted_record{};CCSGOPlayerAnimState m_resolver_anim_state{},m_override_anim{};bool m_resolver_anim_valid{},m_override_anim_valid{};LagRecord* override_record{};LagRecord* GetOverrideRecord(){return override_record;}};
 struct Globals{float m_interval{1.f/64.f};};struct Cvar{float value{};int GetInt(){return int(value);}float GetFloat(){return value;}};Globals globals; Cvar bunny{0},jump{300},gravity{800};
 struct Csgo{Globals* m_globals{&globals};Cvar* sv_enablebunnyhopping{&bunny};Cvar* sv_jump_impulse{&jump};Cvar* sv_gravity{&gravity};}g_csgo;
 struct Client{int m_arrival_tick{110},m_server_tick{101},m_latency_ticks{2};}g_cl;
 struct Config{bool value{};bool get(){return value;}};struct Menu{struct{struct{Config correct;}aimbot;}main;}g_menu;
-struct Resolver{bool allow{true};bool MatchesOverride(Player*,LagRecord*){return allow;}void ResolveAngles(Player*,LagRecord*){}}g_resolver;
+struct Resolver{bool allow{true},active{};bool ShouldOverride(Player*){return active;}bool MatchesOverride(Player*,LagRecord*){return allow;}void ResolveAngles(Player*,LagRecord*){}}g_resolver;
 struct Bones{int built_frame{-1};void setup(Player* p,void*,LagRecord* r){built_frame=p->state.frame;r->m_setup=true;r->bone=999;}}g_bones;
 namespace game{int TIME_TO_TICKS(float t){return int(t*64.f+0.5f);}}
 namespace math{template<class T> void clamp(T&x,T lo,T hi){if(x<lo)x=lo;if(x>hi)x=hi;}float NormalizedAngle(float x){return x;}float rad_to_deg(float x){return x*57.2957795f;}float deg_to_rad(float x){return x*.0174532925f;}}
@@ -40,6 +40,7 @@ int main(){
  g_resolver.allow=false;assert(!lc.StartPrediction(&a));g_resolver.allow=true;LagRecord* out=lc.StartPrediction(&a);assert(out==&a.m_predicted_record&&out->m_broke_lc&&current->m_broke_lc);assert(out->m_pred_time>out->m_sim_time&&out->m_pred_origin.z==0.f);assert(out->bone==999&&out->pose==99);assert(current->bone==5&&current->pose==3&&current->m_origin.x==100&&p.state.frame==77&&g_bones.built_frame>77);
  const float x=out->m_pred_origin.x;out=lc.StartPrediction(&a);assert(out->m_pred_origin.x==x&&current->bone==5&&current->pose==3);
  a.m_resolver_anim_valid=true;a.m_resolver_anim_state.frame=7;out=lc.StartPrediction(&a);assert(g_bones.built_frame>7&&a.m_resolver_anim_state.frame==7&&p.state.frame==77);a.m_resolver_anim_valid=false;
+ LagRecord override_pose=*current;override_pose.bone=44;a.override_record=&override_pose;a.m_override_anim_valid=true;a.m_override_anim.frame=9;g_resolver.active=true;out=lc.StartPrediction(&a);assert(out && g_bones.built_frame>9 && a.m_override_anim.frame==9 && p.state.frame==77 && current->bone==5);a.override_record=nullptr;assert(!lc.StartPrediction(&a));g_resolver.active=false;
  g_cl.m_arrival_tick=103;out=lc.StartPrediction(&a);assert(out->m_pred_time==out->m_sim_time&&out->bone==5&&out->pose==3);
  g_cl.m_arrival_tick=110;previous->m_flags=0;out=lc.StartPrediction(&a);assert(out->m_pred_origin.z==0.f&&current->pose==3);
  current->m_flags=0;previous->m_flags=0;current->m_velocity.z=300.f;out=lc.StartPrediction(&a);assert(out->m_pred_origin.z>0.f);current->m_velocity.z=0.f;

@@ -11,7 +11,7 @@ root = Path(sys.argv[1]).resolve()
 source = (root / 'resolver.cpp').read_text(encoding='utf-8')
 methods = source[source.index('void Resolver::UpdateMouse('):source.index('float Resolver::GetAwayAngle(')]
 paint = (root / 'client.cpp').read_text(encoding='utf-8').split('void Client::OnPaint( ) {', 1)[1].split('void Client::OnMapload( )', 1)[0]
-assert paint.index('g_resolver.DrawOverride( )') < paint.index('g_gui.think( )') < paint.index('g_resolver.UpdateOverride( )')
+assert paint.index('g_gui.think( )') < paint.index('g_resolver.UpdateOverride( )') < paint.index('g_resolver.DrawOverride( )')
 pre = r'''
 #include <algorithm>
 #include <cassert>
@@ -26,7 +26,7 @@ struct vec3_t { float x{}, y{}, z{}; vec3_t operator-(vec3_t b) const{return{x-b
 struct ang_t {float x{},y{},z{};};
 struct Player {bool valid{true};vec3_t center{};float body{};ang_t eye{};bool alive(){return valid;}vec3_t WorldSpaceCenter(){return center;}vec3_t GetShootPosition(){return{};}float& m_flLowerBodyYawTarget(){return body;}ang_t& m_angEyeAngles(){return eye;}};
 struct LagRecord {bool asleep{},immune_value{},valid_value{true},m_setup{true},m_shot{};int m_lag{},m_mode{},m_resolver_hypothesis{-1},m_resolver_context{-1};std::uint32_t m_resolver_feedback_revision{};float m_sim_time{},m_body{},m_network_yaw{};ang_t m_eye_angles{};bool dormant(){return asleep;}bool immune(){return immune_value;}bool valid(){return valid_value;}};
-struct AimPlayer {Player* m_player{};std::deque<std::shared_ptr<LagRecord>> m_records;adaptive_resolver::state m_resolver_state;};
+struct AimPlayer {Player* m_player{};std::deque<std::shared_ptr<LagRecord>> m_records;adaptive_resolver::state m_resolver_state; LagRecord* selected{}; LagRecord* GetOverrideRecord(){return selected;} };
 struct GUI {bool m_open{};} g_gui;
 struct Config {int value{};int get(){return value;}};
 struct Menu {struct {struct {Config override_key,override_mode;} resolver_extra;} main;} g_menu;
@@ -49,9 +49,12 @@ int main(){
  Resolver r;g_menu.main.resolver_extra.override_key.value=10;r.UpdateOverride();assert(!r.m_override_active);
  g_input.down=true;r.UpdateOverride();assert(r.ShouldOverride(&first)&&!r.ShouldOverride(&second)&&r.m_override_yaw.yaw==30);
  r.UpdateMouse(80);assert(r.m_override_yaw.yaw==10);engine.view.y=45;r.UpdateOverride();assert(r.ShouldOverride(&first));
- r.DrawOverride();assert(render::lines.size()==3);assert(std::fabs(render::lines[0].b.y-std::sin(math::deg_to_rad(10))*42)<.01f);
- AimPlayer data;data.m_player=&first;auto newest=std::make_shared<LagRecord>();auto older=std::make_shared<LagRecord>();newest->m_eye_angles.y=10;older->m_eye_angles.y=10;data.m_records={newest,older};assert(r.MatchesOverride(&first,newest.get()));assert(r.FindIdealRecord(&data)==newest.get());assert(!r.FindLastRecord(&data));
- newest->m_eye_angles.y=30;assert(!r.MatchesOverride(&first,newest.get())&&!r.FindIdealRecord(&data));newest->m_eye_angles.y=std::numeric_limits<float>::quiet_NaN();assert(!r.MatchesOverride(&first,newest.get()));newest->m_eye_angles.y=10;
+ r.DrawOverride();assert(render::lines.size()==3);assert(std::fabs(render::lines[0].b.y + std::cos(math::deg_to_rad(10-45))*26)<.01f);
+ // Facing directly along the selected yaw must still draw a visible arrow.
+ render::lines.clear();engine.view.y=10;r.DrawOverride();assert(render::lines.size()==3);assert(std::fabs(render::lines[0].b.x-render::lines[0].a.x)<.01f);assert(std::fabs(render::lines[0].b.y-render::lines[0].a.y+26)<.01f);
+ render::lines.clear();engine.view.y=190;r.DrawOverride();assert(render::lines.size()==3);assert(std::fabs(render::lines[0].b.y-render::lines[0].a.y-26)<.01f);engine.view.y=45;
+ AimPlayer data;data.m_player=&first;auto newest=std::make_shared<LagRecord>();auto older=std::make_shared<LagRecord>();newest->m_eye_angles.y=10;older->m_eye_angles.y=10;data.m_records={newest,older};data.selected=newest.get();assert(r.MatchesOverride(&first,newest.get()));assert(r.FindIdealRecord(&data)==newest.get());assert(!r.FindLastRecord(&data));
+ newest->m_eye_angles.y=30;data.selected=nullptr;assert(!r.MatchesOverride(&first,newest.get())&&!r.FindIdealRecord(&data));newest->m_eye_angles.y=std::numeric_limits<float>::quiet_NaN();assert(!r.MatchesOverride(&first,newest.get()));newest->m_eye_angles.y=10;
  g_gui.m_open=true;r.UpdateMouse(-80);assert(r.m_override_yaw.yaw==10);g_gui.m_open=false;
  first.valid=false;r.UpdateOverride();assert(r.ShouldOverride(&second)&&r.m_override_yaw.yaw==90);
  g_input.down=false;r.UpdateOverride();assert(!r.m_override_active&&!r.m_override_yaw.valid);r.UpdateMouse(20);assert(!r.m_override_yaw.valid);
@@ -73,7 +76,7 @@ int main(){
  data.m_resolver_state.add_feedback(6,adaptive_resolver::standing,adaptive_resolver::body,10.f,10.f,50.f,10.f,false);
  data.m_records={older};assert(r.FindIdealRecord(&data)==older.get()&&r.FindLastRecord(&data)==nullptr);
  // A reliable short-lag shot and a manual override retain their existing priority.
- data.m_records={newest,older};newest->m_shot=true;newest->m_lag=1;assert(r.FindIdealRecord(&data)==newest.get());newest->m_shot=false;
+ data.m_records={newest,older};data.selected=newest.get();newest->m_shot=true;newest->m_lag=1;assert(r.FindIdealRecord(&data)==newest.get());newest->m_shot=false;
  r.m_override_active=true;r.m_override_target=&first;r.m_override_yaw.begin(10.f);newest->m_eye_angles.y=10.f;newest->m_body=10.f;newest->m_network_yaw=50.f;newest->m_resolver_context=adaptive_resolver::standing;newest->m_resolver_hypothesis=adaptive_resolver::body;
  data.m_resolver_state.add_feedback(7,adaptive_resolver::standing,adaptive_resolver::body,10.f,10.f,50.f,10.1f,false);
  assert(r.FindIdealRecord(&data)==newest.get()&&r.FindLastRecord(&data)==nullptr);

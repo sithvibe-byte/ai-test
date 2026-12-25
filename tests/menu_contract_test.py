@@ -28,6 +28,10 @@ for block in raxt_additions:
     current = current.replace(block, b'', 1)
 assert current.count(b', XOR( "low ammo" )') == 2
 current = current.replace(b', XOR( "low ammo" )', b'')
+# Appended choices preserve all existing selection indices.
+for option in (b', XOR( "lethal then distance" )', b', XOR( "air sweep" )'):
+    assert current.count(option) == 1
+    current = current.replace(option, b'', 1)
 # New controls are additive; remove their exact declarations and registrations
 # before checking that every previous serialized control remains unchanged.
 additions = (

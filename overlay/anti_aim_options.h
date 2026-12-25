@@ -5,6 +5,18 @@
 #include <cmath>
 
 namespace anti_aim_options {
+// Airborne sweep advances once per command and resets across discontinuities.
+struct air_sweep_state { const void* player{}; float spawn{}, offset{}; int command{}; };
+inline float air_sweep(air_sweep_state& state, const void* player, float spawn, int command, bool active) {
+    if (!active || !player || command <= 0 || !feature_helpers::is_finite(spawn)) { state = {}; return 0.f; }
+    if (state.player == player && state.spawn == spawn && state.command == command) return state.offset;
+    const bool consecutive = state.player == player && state.spawn == spawn &&
+        static_cast<long long>(command) == static_cast<long long>(state.command) + 1;
+    state.offset = consecutive ? std::min(state.offset + 5.f, 250.f) : 115.f;
+    state.player = player; state.spawn = spawn; state.command = command;
+    return state.offset;
+}
+
 // Command-number-based phase keeps replayed commands deterministic.
 inline float alternating_offset(int command, float magnitude, float period, float limit) {
     if (command <= 0 || !feature_helpers::is_finite(magnitude) ||

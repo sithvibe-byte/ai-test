@@ -27,12 +27,13 @@ namespace AntiAimMode{enum{STAND,WALK,AIR};}namespace gk_options{bool suppressio
 struct Config{int value{};int get(){return value;}};struct Menu{struct{struct{Config body_fake_stand,body_fake_air,flick_twice;}antiaim;struct{Config lby_offset;}twist;}main;}g_menu;
 struct Cmd{ang_t m_view_angles{};int m_command_number{2};};struct Client{Player* m_local{};ang_t m_view_angles{};Cmd* m_cmd{};int m_lag{};float m_body_pred{1.1f},m_anim_frame{.05f};}g_cl;
 struct Globals{float m_curtime{1.08f},m_interval{1.f/64.f};};struct Csgo{Globals globals;Globals* m_globals{&globals};Trace trace;Trace* m_engine_trace{&trace};float RandomFloat(float a,float){return a;}}g_csgo;
-struct HVH{int m_mode{},m_yaw{1};float m_view{},m_auto{},m_direction{},m_gk_last_move{},m_jitter_range{},m_rot_range{90},m_rot_speed{},m_next_random_update{},m_random_angle{},m_rand_update{};bool m_gk_last_valid{},m_negus_facing_left{},m_negus_facing_right{},m_negus_facing_back{};void AutoDirection();void DoRealAntiAim();};
+struct HVH{int m_mode{},m_yaw{1};float m_view{},m_auto{},m_direction{},m_air_sweep_offset{},m_gk_last_move{},m_jitter_range{},m_rot_range{90},m_rot_speed{},m_next_random_update{},m_random_angle{},m_rand_update{};bool m_gk_last_valid{},m_negus_facing_left{},m_negus_facing_right{},m_negus_facing_back{};void AutoDirection();void DoRealAntiAim();};
 '''
 aa_post = r'''
 int main(){Player p;Cmd cmd;g_cl.m_local=&p;g_cl.m_cmd=&cmd;HVH h;h.AutoDirection();assert(g_csgo.trace.calls==20&&h.m_negus_facing_back&&h.m_auto==180.f);
  g_csgo.trace.side=1;h.AutoDirection();assert(h.m_negus_facing_left&&std::fabs(h.m_auto-90.f)<.01f);g_csgo.trace.side=-1;h.AutoDirection();assert(h.m_negus_facing_right&&std::fabs(h.m_auto+90.f)<.01f);
  g_menu.main.antiaim.flick_twice.value=1;h.DoRealAntiAim();assert(std::fabs(cmd.m_view_angles.y+36.f)<.01f);g_csgo.globals.m_curtime=1.11f;h.DoRealAntiAim();assert(std::fabs(cmd.m_view_angles.y-36.f)<.01f);g_menu.main.antiaim.flick_twice.value=0;h.DoRealAntiAim();assert(cmd.m_view_angles.y==0.f);
+ h.m_mode=AntiAimMode::AIR;h.m_yaw=5;h.m_direction=170;h.m_air_sweep_offset=115;h.DoRealAntiAim();assert(std::fabs(cmd.m_view_angles.y+75.f)<.01f);
 }
 '''
 box = extract('visuals.cpp', 'bool Visuals::GetPlayerBoxRect( Player* player, Rect& box )', '\nvoid Visuals::DrawHistorySkeleton(')

@@ -1,0 +1,65 @@
+diff --git a/lagcomp.cpp b/lagcomp.cpp
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -295,6 +295,7 @@
+ 	// we hit shit
+ 	// we need to fix hit.
+ 	if( trace.m_fraction != 1.f ) {
++        float remaining_time = g_csgo.m_globals->m_interval;
+ 
+ 		// fix sliding on planes.
+ 		for( int i{}; i < 2; ++i ) {
+@@ -306,8 +307,10 @@
+ 			if( adjust < 0.f )
+ 				record->m_pred_velocity -= ( trace.m_plane.m_normal * adjust );
+ 
++            // Each collision consumes part of the time left from the prior trace.
++            remaining_time *= 1.f - trace.m_fraction;
+ 			start = trace.m_endpos;
+-			end   = start + ( record->m_pred_velocity * ( g_csgo.m_globals->m_interval * ( 1.f - trace.m_fraction ) ) );
++			end   = start + ( record->m_pred_velocity * remaining_time );
+ 
+ 			g_csgo.m_engine_trace->TraceRay( Ray( start, end, record->m_mins, record->m_maxs ), CONTENTS_SOLID, &filter, &trace );
+ 			if( trace.m_fraction == 1.f )
+@@ -417,6 +420,9 @@
+ 	backup.flags     = player->m_fFlags( );
+ 	backup.velocity  = player->m_vecAbsVelocity( );
+     const ang_t saved_angles = player->GetAbsAngles( );
++    const ang_t saved_eye_angles = player->m_angEyeAngles( );
++    const float saved_body = player->m_flLowerBodyYawTarget( );
++    const float saved_duck = player->m_flDuckAmount( );
+     const vec3_t saved_origin = player->m_vecOrigin( );
+     const vec3_t saved_abs_origin = player->GetAbsOrigin( );
+     backup.eflags = player->m_iEFlags( );
+@@ -438,6 +444,12 @@
+ 	player->m_fFlags( )         = record->m_pred_flags;
+     player->m_vecOrigin( ) = record->m_pred_origin;
+     player->SetAbsOrigin( record->m_pred_origin );
++    // Animate the predicted record, not the independently interpolated render pose.
++    player->SetAbsAngles( record->m_abs_ang );
++    player->SetPoseParameters( record->m_poses );
++    player->SetAnimLayers( record->m_layers );
++    player->m_flLowerBodyYawTarget( ) = record->m_body;
++    player->m_flDuckAmount( ) = record->m_duck;
+     player->m_vecVelocity( ) = record->m_pred_velocity;
+ 	player->m_vecAbsVelocity( ) = record->m_pred_velocity;
+ 
+@@ -451,6 +463,8 @@
+ 	if( fake || g_resolver.ShouldOverride( player ) )
+ 		g_resolver.ResolveAngles( player, record );
+ 
++    // Some animation code also reads the entity's eye angles directly.
++    player->m_angEyeAngles( ) = record->m_eye_angles;
+ 	// update animations.
+ 	game::UpdateAnimationState( state, record->m_eye_angles );
+ 
+@@ -474,6 +488,9 @@
+     player->m_vecOrigin( ) = saved_origin;
+     player->SetAbsOrigin( saved_abs_origin );
+     player->SetAbsAngles( saved_angles );
++    player->m_angEyeAngles( ) = saved_eye_angles;
++    player->m_flLowerBodyYawTarget( ) = saved_body;
++    player->m_flDuckAmount( ) = saved_duck;
+     player->SetPoseParameters( saved_poses );
+     player->SetAnimLayers( saved_layers );
+     player->m_iEFlags( ) = backup.eflags;

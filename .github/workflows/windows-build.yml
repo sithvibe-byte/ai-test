@@ -40,6 +40,7 @@ jobs:
           cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
           python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/extrapolation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/naphack_modes_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/live_player_animation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/animation_state_isolation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -51,6 +52,7 @@ jobs:
           python3 tests/penetration_armor_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aimbot_debug_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/head_miss_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/shot_impact_matching_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_log_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_hurt_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/source_port_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -58,6 +60,7 @@ jobs:
           python3 tests/raxt_visual_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/aim_alignment_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_drag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/resolver_override_record_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/scan_pruning_integration_test.py "$RUNNER_TEMP/scan-before-optimization.cpp" "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/crosshair_probe_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/resolver_hotpath_test.py
@@ -248,6 +251,14 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0050-minimum-damage.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0051-extrapolation.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0052-naphack-modes.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0053-resolver-override.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0054-shot-impact-matching.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0055-predicted-movement-and-pose.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h

@@ -5,6 +5,18 @@
 
 int main() {
     using namespace anti_aim_options;
+    air_sweep_state sweep{}; int player{}, other{};
+    assert(air_sweep(sweep,&player,1.f,1,true)==115.f);
+    assert(air_sweep(sweep,&player,1.f,1,true)==115.f);
+    assert(air_sweep(sweep,&player,1.f,2,true)==120.f);
+    for(int command=3;command<=50;++command) air_sweep(sweep,&player,1.f,command,true);
+    assert(sweep.offset==250.f);
+    assert(air_sweep(sweep,&player,1.f,52,true)==115.f);
+    assert(air_sweep(sweep,&other,1.f,53,true)==115.f);
+    assert(air_sweep(sweep,&other,2.f,54,true)==115.f);
+    assert(air_sweep(sweep,&other,2.f,55,false)==0.f);
+    assert(air_sweep(sweep,&other,2.f,56,true)==115.f);
+    assert(air_sweep(sweep,&other,std::numeric_limits<float>::quiet_NaN(),57,true)==0.f);
     assert(alternating_offset(4, 30.f, 4.f, 90.f) == -30.f);
     assert(alternating_offset(8, 30.f, 4.f, 90.f) == 30.f);
     assert(alternating_offset(8, 400.f, 4.f, 90.f) == 90.f);

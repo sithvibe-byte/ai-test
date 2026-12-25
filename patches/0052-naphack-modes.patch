@@ -1,0 +1,106 @@
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -520,6 +520,7 @@
+ 	m_best_hp = 100 + 1;
+ 	m_best_lag = std::numeric_limits< float >::max( );
+ 	m_best_height = std::numeric_limits< float >::max( );
++    m_best_lethal = false;
+ }
+ 
+ void Aimbot::StripAttack( ) {
+@@ -1304,6 +1305,20 @@
+ 
+ 		break;
+ 
++    // Lethal predictions take priority; distance breaks ties within each class.
++    case 6: {
++        if ( !record || !record->m_player || !feature_helpers::is_finite( damage ) || record->m_player->m_iHealth( ) <= 0 )
++            return false;
++        dist = ( record->m_pred_origin - g_cl.m_shoot_pos ).length( );
++        if ( !feature_helpers::is_finite( dist ) ) return false;
++        const bool lethal = damage >= static_cast< float >( record->m_player->m_iHealth( ) );
++        if ( ( lethal && !m_best_lethal ) || ( lethal == m_best_lethal && dist < m_best_dist ) ) {
++            m_best_lethal = lethal;
++            m_best_dist = dist;
++            return true;
++        }
++        break;
++    }
+ 	default:
+ 		return false;
+ 	}
+--- a/aimbot.h
++++ b/aimbot.h
+@@ -141,6 +141,7 @@
+ 	int   m_best_hp;
+ 	float m_best_lag;
+ 	float m_best_height;
++    bool m_best_lethal{};
+ 	
+ 	unsigned m_body_preference_shots{};
+ 	bool m_damage_override{};
+--- a/hvh.cpp
++++ b/hvh.cpp
+@@ -569,6 +569,11 @@
+ 				break;
+ 			}
+ 
++            // Naphack-inspired airborne sweep, relative to the configured direction.
++            case 5:
++                g_cl.m_cmd->m_view_angles.y += m_air_sweep_offset;
++                break;
++
+ 				  // random.
+ 			case 4:
+ 				// check update time.
+@@ -891,6 +896,11 @@
+ 		m_base_angle = g_menu.main.antiaim.base_angle_air.get( );
+ 		m_auto_time = g_menu.main.antiaim.dir_time_air.get( );
+ 	}
++
++    const bool sweep_active = m_mode == AntiAimMode::AIR && m_yaw == 5 &&
++        !( g_menu.main.twist.manual_aa.get( ) && m_manual.active != movement_options::none );
++    m_air_sweep_offset = anti_aim_options::air_sweep( m_air_sweep, g_cl.m_local,
++        g_cl.m_local->m_flSpawnTime( ), g_cl.m_cmd->m_command_number, sweep_active );
+ 
+ 	// set pitch.
+ 	AntiAimPitch( );
+--- a/hvh.h
++++ b/hvh.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "twist_math.h"
+ #include "movement_options.h"
++#include "anti_aim_options.h"
+ #include "onetap_antiaim.h"
+ 
+ class AdaptiveAngle {
+@@ -47,6 +48,8 @@
+ 	float  m_next_random_update;
+ 	float  m_random_angle;
+ 	float  m_direction;
++    anti_aim_options::air_sweep_state m_air_sweep{};
++    float m_air_sweep_offset{};
+ 	float  m_auto;
+ 	float  m_auto_dist;
+ 	float  m_auto_last;
+--- a/menu.h
++++ b/menu.h
+@@ -52,7 +52,7 @@
+ 		silent.setup( XOR( "silent aimbot" ), XOR( "silent" ) );
+ 		RegisterElement( &silent );
+ 
+-		selection.setup( XOR( "target selection" ), XOR( "selection" ), { XOR( "distance" ), XOR( "crosshair" ), XOR( "damage" ), XOR( "health" ), XOR( "lag" ), XOR( "height" ) } );
++		selection.setup( XOR( "target selection" ), XOR( "selection" ), { XOR( "distance" ), XOR( "crosshair" ), XOR( "damage" ), XOR( "health" ), XOR( "lag" ), XOR( "height" ), XOR( "lethal then distance" ) } );
+ 		RegisterElement( &selection );
+ 
+ 		fov.setup( XOR( "angle limit" ), XOR( "fov" ) );
+@@ -352,7 +352,7 @@
+ 		pitch_air.AddShowCallback( callbacks::IsAntiAimModeAir );
+ 		RegisterElement( &pitch_air );
+ 
+-		yaw_air.setup( XOR( "yaw" ), XOR( "yaw_air" ), { XOR( "off" ), XOR( "direction" ), XOR( "jitter" ), XOR( "rotate" ), XOR( "random" ) } );
++		yaw_air.setup( XOR( "yaw" ), XOR( "yaw_air" ), { XOR( "off" ), XOR( "direction" ), XOR( "jitter" ), XOR( "rotate" ), XOR( "random" ), XOR( "air sweep" ) } );
+ 		yaw_air.AddShowCallback( callbacks::IsAntiAimModeAir );
+ 		RegisterElement( &yaw_air );
+ 
