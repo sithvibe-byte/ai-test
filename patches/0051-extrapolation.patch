@@ -1,0 +1,34 @@
+--- a/lagcomp.cpp
++++ b/lagcomp.cpp
+@@ -294,6 +294,8 @@
+ 
+ 		// fix sliding on planes.
+ 		for( int i{}; i < 2; ++i ) {
++            if ( record->m_pred_velocity.length( ) == 0.f )
++                break;
+ 			record->m_pred_velocity -= trace.m_plane.m_normal * record->m_pred_velocity.dot( trace.m_plane.m_normal );
+ 
+ 			float adjust = record->m_pred_velocity.dot( trace.m_plane.m_normal );
+@@ -323,8 +325,10 @@
+ 	record->m_pred_flags &= ~FL_ONGROUND;
+ 
+ 	// add back onground flag if we are onground.
+-	if( trace.m_fraction != 1.f && trace.m_plane.m_normal.z > 0.7f )
++	if( trace.m_fraction != 1.f && trace.m_plane.m_normal.z > 0.7f ) {
+ 		record->m_pred_flags |= FL_ONGROUND;
++        record->m_layers[ 4 ].m_cycle = record->m_layers[ 4 ].m_weight = 0.f;
++    }
+ }
+ 
+ void LagCompensation::AirAccelerate( LagRecord* record, ang_t angle, float fmove, float smove ) {
+@@ -449,6 +453,10 @@
+ 	// get new rotation poses and layers.
+ 	player->GetPoseParameters( record->m_poses );
+ 	player->GetAnimLayers( record->m_layers );
++    // Reconstruction replaces the predicted layers; keep grounded layer 4 cleared.
++    if ( record->m_pred_flags & FL_ONGROUND ) {
++        record->m_layers[ 4 ].m_cycle = record->m_layers[ 4 ].m_weight = 0.f;
++    }
+ 	record->m_abs_ang = player->GetAbsAngles( );
+ 
+ 	// restore globals.

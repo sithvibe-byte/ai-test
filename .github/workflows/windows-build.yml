@@ -39,6 +39,7 @@ jobs:
           done
           cp "$GITHUB_WORKSPACE"/overlay/*.h "$RUNNER_TEMP/fakelag-upstream/"
           python3 tests/fakelag_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
+          python3 tests/extrapolation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/foot_yaw_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/live_player_animation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
           python3 tests/animation_state_isolation_integration_test.py "$RUNNER_TEMP/fakelag-upstream"
@@ -245,6 +246,8 @@ jobs:
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0049-impact-diagnostics.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0050-minimum-damage.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C upstream apply "$env:GITHUB_WORKSPACE/patches/0051-extrapolation.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/menu_layout.h" upstream/menu_layout.h
           Copy-Item "$env:GITHUB_WORKSPACE/overlay/onetap_antiaim.h" upstream/onetap_antiaim.h
