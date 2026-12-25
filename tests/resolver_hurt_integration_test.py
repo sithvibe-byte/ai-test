@@ -42,7 +42,7 @@ struct LagRecord {int m_mode{},m_resolver_hypothesis{},m_resolver_context{};stru
 struct State {int add{},removed{};void add_feedback(unsigned,int,int,float,float,float,float,bool){++add;}void remove_feedback(unsigned){++removed;}};
 struct AimPlayer {Player* m_player{};unsigned m_resolver_epoch{};int m_body_index{},m_missed_shots{};hitscan_math::head_miss_fallback m_head_miss;State m_resolver_state;std::deque<float>m_prefer_air,m_prefer_stand;};
 struct Aimbot {std::array<AimPlayer,64>m_players;}g_aimbot;
-struct ShotRecord {Player* m_target{};int m_target_index{};float m_target_spawn{},m_time{},m_lat{};unsigned m_resolver_epoch{},m_resolver_ticket{};bool m_log_waiting{};std::shared_ptr<LagRecord>m_record;resolver_feedback::shot_state m_feedback;};
+struct ShotRecord {Player* m_target{};int m_target_index{};float m_target_spawn{},m_time{},m_lat{},m_damage{100.f};unsigned m_resolver_epoch{},m_resolver_ticket{};bool m_log_waiting{};std::shared_ptr<LagRecord>m_record;resolver_feedback::shot_state m_feedback;};
 struct VisualImpact {int m_tickbase{};bool m_hit_player{};};
 namespace game {float TICKS_TO_TIME(int tick){return tick/64.f;}}
 struct Shots {std::array<std::string,8>m_groups{"body","head","chest","stomach","left arm","right arm","left leg","right leg"};std::deque<ShotRecord>m_shots;std::vector<VisualImpact>m_vis_impacts;std::vector<std::string>logs;void OnHurt(IGameEvent*);void LogShot(const ShotRecord&,const char* outcome,const std::string& detail){logs.push_back(std::string(outcome)+" "+detail);}};
@@ -51,10 +51,12 @@ post = r'''
 int main(){
  Player local,target;Engine engine;EntityList entities{&target};Globals globals;Sound sound;g_cl={&local};g_csgo={&engine,&entities,&globals,&sound};auto& data=g_aimbot.m_players[1];data.m_player=&target;
  Shots shots;ShotRecord shot;shot.m_target=&target;shot.m_target_index=2;shot.m_target_spawn=1;shot.m_time=1;shot.m_resolver_ticket=1;shot.m_record=std::make_shared<LagRecord>();shots.m_shots.push_front(shot);
- Keys keys;IGameEvent evt{&keys};shots.OnHurt(&evt);assert(shots.logs.size()==1&&shots.logs.back().find("hit head for 40")!=std::string::npos);assert(data.m_resolver_state.add==1);
+ Keys keys;IGameEvent evt{&keys};shots.OnHurt(&evt);assert(shots.logs.size()==1&&shots.logs.back().find("hit head for 40")!=std::string::npos&&shots.logs.back().find("predicted 100")!=std::string::npos);assert(data.m_resolver_state.add==1);
  shots.OnHurt(&evt);assert(shots.logs.size()==1);
  shot.m_resolver_ticket=2;shot.m_feedback.processed=true;shot.m_feedback.counted=true;data.m_missed_shots=1;shots.m_shots.push_front(shot);keys.group.value=2;shots.OnHurt(&evt);
  assert(shots.logs.size()==2&&shots.logs.back().find("late hit chest for 40")!=std::string::npos);assert(data.m_resolver_state.removed==1&&data.m_missed_shots==0&&data.m_resolver_state.add==1);
+ ShotRecord next;next.m_target=&target;next.m_target_index=2;next.m_target_spawn=1;next.m_time=1;next.m_resolver_ticket=3;next.m_damage=75;next.m_record=std::make_shared<LagRecord>();shots.m_shots.push_front(next);keys.damage.value=75;shots.OnHurt(&evt);
+ assert(shots.logs.back().find("chest for 75")!=std::string::npos&&shots.logs.back().find("predicted 75")!=std::string::npos);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='resolver-hurt-') as temp:

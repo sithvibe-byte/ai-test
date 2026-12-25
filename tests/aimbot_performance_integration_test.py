@@ -15,6 +15,19 @@ def method(root):
     return source[start:end]
 
 before = method(sys.argv[1]).replace('AimPlayer::GetBestAimPosition(', 'AimPlayer::Baseline(', 1)
+# Compare caching with the same minimum-damage policy on both scanners.
+old_policy = """\t\t\t// ignore mindmg.
+\t\t\tif ( it.m_mode == HitscanMode::LETHAL )
+\t\t\t\tin.m_damage = in.m_damage_pen = hp;
+\t\t\telse if( it.m_mode == HitscanMode::LETHAL2 )
+\t\t\t\tin.m_damage = in.m_damage_pen = hp * 0.5f;"""
+new_policy = """            if ( it.m_mode == HitscanMode::LETHAL || it.m_mode == HitscanMode::LETHAL2 ) {
+                const float required = it.m_mode == HitscanMode::LETHAL ? static_cast< float >( hp ) : hp * .5f;
+                in.m_damage = std::max( in.m_damage, required );
+                in.m_damage_pen = std::max( in.m_damage_pen, required );
+            }"""
+assert before.count(old_policy) == 1, 'Expected original lethal policy in baseline'
+before = before.replace(old_policy, new_policy, 1)
 after = method(sys.argv[2])
 pre = r'''
 #include <algorithm>

@@ -27,7 +27,7 @@ enum HitscanMode:int { NORMAL=0,LETHAL=1,LETHAL2=3,PREFER=4,BODY_PREFERENCE=5 };
 struct HitscanBox_t {int m_index; HitscanMode m_mode;};
 struct vec3_t {float x{},y{},z{}; bool operator==(const vec3_t& b)const{return x==b.x&&y==b.y&&z==b.z;} float length_2d()const{return x;}};
 struct HitscanData_t {float m_damage{}; vec3_t m_pos{}; int m_hitgroup{}; bool m_can_pen{}; float m_direct_threshold{},m_penetration_threshold{};};
-struct Player {int m_iHealth(){return 100;}};
+struct Player {int health{100};int m_iHealth(){return health;}};
 namespace Resolver {enum Modes {RESOLVE_NONE,RESOLVE_WALK};}
 namespace math {float NormalizedAngle(float x){return x;}}
 struct LagRecord {bool m_setup{true}; Player* m_player{}; void* m_bones{}; int m_flags{FL_ONGROUND},m_pred_flags{FL_ONGROUND},m_mode{}; vec3_t m_velocity{1,0,0},m_eye_angles{}; bool cache(){return true;}};
@@ -76,7 +76,21 @@ int main(){
  through_wall=true;cfg.penetrate.value=1;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_can_pen);
  a.m_hitboxes={{HITBOX_BODY,LETHAL}};assert(!a.GetBestAimPosition(pos,damage,group,&record,&selected));
  cfg.baim1.active[1]=false;g_aimbot.m_damage_override=false;a.SetupHitboxes(&record,false,false);assert(!a.GetBestAimPosition(pos,damage,group,&record,&selected));
-
+ // Lethal preferences must add a damage requirement, not lower active minimums.
+ through_wall=false;cfg.penetrate.value=0;cfg.minimal_damage.value=100;cfg.penetrate_minimal_damage.value=100;
+ cfg.baim1.active[2]=true;body_damage=75;a.SetupHitboxes(&record,false,false);assert(!a.GetBestAimPosition(pos,damage,group,&record,&selected));
+ body_damage=100;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_direct_threshold==100.f);
+ // Penetration retains its own configured minimum and lethal-x2 requirement.
+ through_wall=true;cfg.penetrate.value=1;cfg.penetrate_minimal_damage.value=40;body_damage=75;
+ assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_direct_threshold==100.f&&selected.m_penetration_threshold==50.f);
+ // A single lethal hit below minimum requires the explicit lethal-minimum option.
+ cfg.baim1.active[2]=false;cfg.baim1.active[1]=true;target.health=60;through_wall=false;
+ cfg.penetrate_minimal_damage.value=100;a.SetupHitboxes(&record,false,false);assert(!a.GetBestAimPosition(pos,damage,group,&record,&selected));
+ cfg.lethal_min_damage.value=1;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_direct_threshold==60.f);
+ // Health-scaled and override settings remain effective before preference requirements.
+ cfg.lethal_min_damage.value=0;cfg.minimal_damage_hp.value=1;assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_direct_threshold==60.f);
+ cfg.minimal_damage_hp.value=0;cfg.baim1.active[1]=false;cfg.baim1.active[2]=true;g_aimbot.m_damage_override=true;cfg.damage_override_amount.value=20;
+ body_damage=40;a.SetupHitboxes(&record,false,false);assert(a.GetBestAimPosition(pos,damage,group,&record,&selected)&&selected.m_direct_threshold==30.f);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='body-preference-') as tmp:

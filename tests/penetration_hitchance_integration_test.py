@@ -46,6 +46,10 @@ int main(){Player local,target;Weapon weapon;WeaponInfo info;g_cl.m_local=&local
  passing_seeds=128;assert(bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));
  selected.m_penetration_threshold=81;passing_seeds=256;assert(!bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));
  through_cover=false;assert(bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));through_cover=true;selected.m_penetration_threshold=60;
+ // A visible 75-damage hit cannot satisfy a 100-damage minimum; wall minimum stays separate.
+ selected.m_direct_threshold=100;selected.m_penetration_threshold=40;remaining_damage=75;through_cover=false;passing_seeds=256;
+ assert(!bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));through_cover=true;assert(bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));
+ selected.m_direct_threshold=20;selected.m_penetration_threshold=60;remaining_damage=80;
  wrong_target=true;assert(!bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));wrong_target=false;
  penetration_group=2;assert(!bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected));penetration_group=1;
  geometry_hit=false;pen_calls=0;assert(!bot.CheckHitchance(&target,angle,HITGROUP_HEAD,selected)&&pen_calls==0);geometry_hit=true;

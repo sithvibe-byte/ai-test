@@ -1,0 +1,35 @@
+--- a/aimbot.cpp
++++ b/aimbot.cpp
+@@ -1134,11 +1134,12 @@
+ 			in.m_from = g_cl.m_local;
+ 			in.m_pos = point;
+ 
+-			// ignore mindmg.
+-			if ( it.m_mode == HitscanMode::LETHAL )
+-				in.m_damage = in.m_damage_pen = hp;
+-			else if( it.m_mode == HitscanMode::LETHAL2 )
+-				in.m_damage = in.m_damage_pen = hp * 0.5f;
++            // Body preferences add a lethality requirement without lowering the active minimum.
++            if ( it.m_mode == HitscanMode::LETHAL || it.m_mode == HitscanMode::LETHAL2 ) {
++                const float required = it.m_mode == HitscanMode::LETHAL ? static_cast< float >( hp ) : hp * .5f;
++                in.m_damage = std::max( in.m_damage, required );
++                in.m_damage_pen = std::max( in.m_damage_pen, required );
++            }
+ 
+             penetration::PenetrationOutput_t out;
+             bool hit{};
+--- a/shots.cpp
++++ b/shots.cpp
+@@ -336,8 +336,10 @@
+         if ( feature_helpers::is_finite( delta ) && delta < best_delta ) { best_delta = delta; shot = &candidate; }
+     }
+     if ( !shot || !shot->m_feedback.note_hurt( ) ) return;
+-    LogShot( *shot, shot->m_feedback.processed || shot->m_log_waiting ? "late hit" : "hit",
+-        tfm::format( "%s for %i (%i remaining)", m_groups[ group ], static_cast<int>( damage ), hp ) );
++    std::string detail = tfm::format( "%s for %i (%i remaining)", m_groups[ group ], static_cast<int>( damage ), hp );
++    if ( feature_helpers::is_finite( shot->m_damage ) && shot->m_damage >= 0.f )
++        detail += tfm::format( " | predicted %.0f", shot->m_damage );
++    LogShot( *shot, shot->m_feedback.processed || shot->m_log_waiting ? "late hit" : "hit", detail );
+     AimPlayer* data = &g_aimbot.m_players[ victim - 1 ];
+     if ( data->m_player != target || data->m_resolver_epoch != shot->m_resolver_epoch ) return;
+     data->m_head_miss.hurt( shot->m_resolver_ticket );
